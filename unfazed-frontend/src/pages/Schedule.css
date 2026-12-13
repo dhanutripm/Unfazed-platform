@@ -1,0 +1,502 @@
+
+/* =================================
+   UNFAZED - SCHEDULE PAGE
+   Notes Page Inspired Layout
+   Sage Green Theme
+================================= */
+
+.schedule-page {
+  --schedule-bg: #F5F6F1;
+  --schedule-card: #FFFFFF;
+  --schedule-cream: #F7F8F1;
+  --schedule-sage: #C5DCC1;
+  --schedule-green: #729875;
+  --schedule-forest: #315B3D;
+  --schedule-text: #303A32;
+  --schedule-muted: #758176;
+  --schedule-border: #E1E8DF;
+
+  color: var(--schedule-text);
+  padding: 24px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Page heading */
+
+.schedule-page .schedule-main-heading {
+  margin: 15px 0 38px;
+}
+
+.schedule-page .schedule-main-heading p {
+  color: #89968A;
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  font-weight: 600;
+  margin: 0 0 14px;
+}
+
+.schedule-page .schedule-main-heading h1 {
+  color: #253D30;
+  font-family: Georgia, serif;
+  font-size: 38px;
+  font-weight: 500;
+  margin: 0 0 10px;
+}
+
+.schedule-page .schedule-main-heading span {
+  color: var(--schedule-muted);
+  font-size: 15px;
+}
+
+/* Vertical page layout */
+
+.schedule-page .schedule-sections-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: 100%;
+}
+
+.schedule-page .schedule-column {
+  display: contents;
+}
+
+/* Main cards */
+
+.schedule-page .card,
+.schedule-page .schedule-section {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--schedule-card);
+  border: 1px solid var(--schedule-border);
+  border-radius: 2px;
+  padding: 26px;
+  margin: 0;
+  box-shadow: none;
+}
+
+.schedule-page .schedule-section h2 {
+  color: #253D30;
+  font-family: Georgia, serif;
+  font-size: 24px;
+  font-weight: 500;
+  margin: 0 0 22px;
+}
+
+.schedule-page .schedule-section h3 {
+  color: var(--schedule-forest);
+  font-size: 17px;
+}
+
+.schedule-page .schedule-section > p {
+  color: var(--schedule-muted);
+  line-height: 1.6;
+  margin: 0 0 20px;
+}
+
+/* Form layout */
+
+.schedule-page .booking-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 20px;
+}
+
+.schedule-page .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.schedule-page .form-group label {
+  color: var(--schedule-forest);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.schedule-page input:not([type="checkbox"]),
+.schedule-page select {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #D6DED3;
+  border-radius: 2px;
+  background: #FFFFFF;
+  color: var(--schedule-text);
+  font: inherit;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.schedule-page input:focus,
+.schedule-page select:focus {
+  border-color: var(--schedule-green);
+  box-shadow: 0 0 0 3px rgba(114, 152, 117, 0.12);
+}
+
+.schedule-page input:disabled {
+  background: #EEF1EB;
+  cursor: not-allowed;
+}
+
+.schedule-page input[type="checkbox"] {
+  accent-color: var(--schedule-green);
+  width: 17px;
+  height: 17px;
+  cursor: pointer;
+}
+
+.schedule-page .form-group small {
+  color: var(--schedule-muted);
+  line-height: 1.5;
+}
+
+.schedule-page .checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Buttons */
+
+.schedule-page .form-actions {
+  display: flex;
+  justify-content: flex-start;
+  gap: 12px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.schedule-page button {
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.2s;
+}
+
+.schedule-page button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.schedule-page .primary-button {
+  background: #263F32;
+  color: white;
+  border: none;
+  border-radius: 3px;
+  padding: 13px 22px;
+}
+
+.schedule-page .primary-button:hover:not(:disabled) {
+  background: #315B3D;
+  transform: translateY(-1px);
+}
+
+.schedule-page .secondary-button {
+  background: #E1EEE0;
+  color: var(--schedule-forest);
+  border: 1px solid #C5DCC1;
+  border-radius: 3px;
+  padding: 12px 20px;
+}
+
+.schedule-page .secondary-button:hover {
+  background: #D2E5D0;
+}
+
+.schedule-page .danger-button {
+  background: #FBE8E5;
+  color: #A6423A;
+  border: 1px solid #F1CBC5;
+  border-radius: 3px;
+  padding: 9px 14px;
+}
+
+.schedule-page .danger-button:hover {
+  background: #F5D7D2;
+}
+
+/* Notifications */
+
+.schedule-page .success-message,
+.schedule-page .error-message {
+  padding: 15px 18px;
+  margin-bottom: 20px;
+  border-radius: 4px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.schedule-page .success-message {
+  background: #E0F1E2;
+  color: #285B35;
+  border: 1px solid #B9DDBE;
+  border-left: 5px solid #4D965D;
+}
+
+.schedule-page .error-message {
+  background: #FCEAE7;
+  color: #963D35;
+  border: 1px solid #F0C9C3;
+  border-left: 5px solid #CF665B;
+}
+
+/* Weekly availability */
+
+.schedule-page .availability-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 20px 0 26px;
+}
+
+.schedule-page .availability-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 13px 15px;
+  background: var(--schedule-cream);
+  border: 1px solid var(--schedule-border);
+  border-radius: 4px;
+}
+
+.schedule-page .availability-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 130px;
+  font-weight: 600;
+  color: var(--schedule-forest);
+}
+
+.schedule-page .availability-times {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.schedule-page .availability-times input {
+  width: 130px;
+}
+
+.schedule-page .availability-times span {
+  color: var(--schedule-muted);
+}
+
+.schedule-page .muted-text {
+  color: var(--schedule-muted);
+  font-size: 14px;
+}
+
+/* Session durations */
+
+.schedule-page .duration-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.schedule-page .duration-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #EAF3E8;
+  color: var(--schedule-forest);
+  border: 1px solid #C9DDC6;
+  padding: 11px 16px;
+  border-radius: 4px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* Special dates */
+
+.schedule-page .override-list {
+  margin-top: 24px;
+  padding: 18px;
+  background: var(--schedule-cream);
+  border: 1px solid var(--schedule-border);
+  border-radius: 4px;
+}
+
+.schedule-page .override-list h3 {
+  margin-top: 0;
+}
+
+.schedule-page .override-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 14px;
+  margin-top: 10px;
+  background: white;
+  border: 1px solid var(--schedule-border);
+  border-radius: 4px;
+}
+
+.schedule-page .override-row strong {
+  color: var(--schedule-forest);
+}
+
+.schedule-page .override-row p {
+  color: var(--schedule-muted);
+  margin: 5px 0 0;
+}
+
+/* Appointment blocks */
+
+.schedule-page .appointment-group + .appointment-group {
+  border-top: 1px solid #E1EAE0;
+  margin-top: 24px;
+  padding-top: 22px;
+}
+
+.schedule-page .appointment-group h3 {
+  color: var(--schedule-forest);
+  font-size: 17px;
+  margin: 0 0 14px;
+}
+
+.schedule-page .session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.schedule-page .session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 17px 19px;
+  background: #F0F6ED;
+  border: 1px solid #D6E6D2;
+  border-left: 4px solid var(--schedule-green);
+  border-radius: 4px;
+}
+
+.schedule-page .session-row strong {
+  color: var(--schedule-forest);
+  font-size: 15px;
+}
+
+.schedule-page .session-row p {
+  color: var(--schedule-muted);
+  margin: 6px 0 0;
+}
+
+.schedule-page .session-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  color: var(--schedule-muted);
+  font-size: 13px;
+}
+
+/* Responsive layout */
+
+@media (max-width: 768px) {
+  .schedule-page {
+    padding: 14px;
+  }
+
+  .schedule-page .schedule-main-heading {
+    margin: 10px 0 26px;
+  }
+
+  .schedule-page .schedule-main-heading h1 {
+    font-size: 30px;
+  }
+
+  .schedule-page .schedule-section {
+    padding: 19px;
+  }
+
+  .schedule-page .booking-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .schedule-page .availability-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .schedule-page .availability-times {
+    width: 100%;
+  }
+
+  .schedule-page .availability-times input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .schedule-page .session-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .schedule-page .session-details {
+    align-items: flex-start;
+  }
+
+  .schedule-page .override-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 420px) {
+  .schedule-page .schedule-main-heading h1 {
+    font-size: 27px;
+  }
+
+  .schedule-page .schedule-section {
+    padding: 16px;
+  }
+
+  .schedule-page .availability-times {
+    gap: 7px;
+  }
+
+  .schedule-page .form-actions button {
+    width: 100%;
+  }
+}
+/* Compact Weekly Availability rows */
+
+.schedule-page .availability-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px !important;
+}
+
+.schedule-page .availability-row {
+  min-height: 48px !important;
+  padding: 6px 12px !important;
+  margin: 0 !important;
+  display: flex;
+  align-items: center;
+}
+
+.schedule-page .availability-day {
+  margin: 0 !important;
+}
+
+.schedule-page .availability-times {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.schedule-page .availability-times input {
+  height: 38px;
+  padding: 5px 10px;
+}
