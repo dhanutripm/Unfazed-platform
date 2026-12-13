@@ -61,8 +61,7 @@ export async function register(req, res) {
 export async function login(req, res) {
   const email = String(req.body.email || '').trim().toLowerCase();
 
-  const therapist = await Therapist.findOne({ email });
-
+  const therapist = await Therapist.findOne({ email }).select('+password_hash');
   if (
     !therapist ||
     !(await bcrypt.compare(

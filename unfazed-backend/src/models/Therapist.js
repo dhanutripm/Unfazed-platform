@@ -4,19 +4,22 @@ import mongoose from 'mongoose';
 const schema = new mongoose.Schema({
   name: {
     type: String,
-    required: true
+    required: true,
+    trim: true
   },
 
   email: {
     type: String,
     required: true,
     unique: true,
-    lowercase: true
+    lowercase: true,
+    trim: true
   },
 
   password_hash: {
     type: String,
-    required: true
+    required: true,
+    select: false
   },
 
   passwordResetToken: {
@@ -76,7 +79,15 @@ const schema = new mongoose.Schema({
   }
 
 }, {
-  timestamps: true
+  timestamps: true,
+  toJSON: {
+    transform: (doc, ret) => {
+      delete ret.password_hash;
+      delete ret.passwordResetToken;
+      delete ret.passwordResetExpires;
+      return ret;
+    }
+  }
 });
 
 export default mongoose.model('Therapist', schema);

@@ -31,7 +31,7 @@ function PasswordToggle({ visible, onClick }) {
           strokeLinecap="round" strokeLinejoin="round">
           <path d="M3 3l18 18" />
           <path d="M10.6 10.6a2 2 0 002.8 2.8" />
-          <path d="M9.9 5.2A10.8 10.8 0 0112 5c5 0 8.5 4.5 9.5 7-.4 1-1.1 2-2 2.9" />
+          <path d="M9.9 5.2A10.8 10.8 0 0112 5c5 0 8.5 4.5 9.5 7-.4 1-1.1 2-2 2.9"/>
           <path d="M6.2 6.2C3.9 7.7 2.7 10 2.5 12c1 2.5 4.5 7 9.5 7 1.2 0 2.3-.3 3.3-.7" />
         </svg>
       ) : (
@@ -61,6 +61,8 @@ export default function Auth({ mode = 'login' }) {
   const [busy, setBusy] = useState(false);
 
   const register = mode === 'register';
+  const alreadyRegistered =
+    register && error === 'Email already registered';
 
   const submit = async (e) => {
     e.preventDefault();
@@ -71,10 +73,15 @@ export default function Auth({ mode = 'login' }) {
       await login(form, register ? 'register' : 'login');
       nav('/dashboard');
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-        'Unable to continue. Check your API connection.'
-      );
+      const message = err.response?.data?.message;
+
+      if (register && err.response?.status === 409) {
+        setError('Email already registered');
+      } else {
+        setError(
+          message || 'Unable to continue. Check your API connection.'
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -180,7 +187,39 @@ export default function Auth({ mode = 'login' }) {
             </div>
           )}
 
-          {error && <p className="error">{error}</p>}
+          {error && (
+            <div
+              role="alert"
+              style={{
+                padding: '12px',
+                borderRadius: '8px',
+                background: alreadyRegistered ? '#FFF3F1' : '#FCECEC',
+                color: '#8B4545',
+                fontSize: '14px'
+              }}
+            >
+              {alreadyRegistered ? (
+                <>
+                  <strong>Account already registered.</strong>
+                  <p style={{ margin: '5px 0 0' }}>
+                    This email already has an account. Please log in
+                    using your registered email.
+                  </p>
+                  <Link
+                    to="/login"
+                    style={{
+                      display: 'inline-block',
+                      marginTop: '8px',
+                      fontWeight: 600,
+                      color: '#343039'
+                    }}
+                  >
+                    Log in ↗
+                  </Link>
+                </>
+              ) : error}
+            </div>
+          )}
 
           <button className="btn dark full" disabled={busy}>
             {busy
