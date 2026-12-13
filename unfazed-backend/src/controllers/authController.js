@@ -20,24 +20,60 @@ const transporter = nodemailer.createTransport({
   }
 });
 
+// Register a new therapist
 export async function register(req, res) {
-  const { name, email, password } = req.body;
+  const { name, email, password } = req.body || {};
 
-  if (!name || !email || !password || password.length < 8) {
+  // Validate input types.
+  if (
+    typeof name !== 'string' ||
+    typeof email !== 'string' ||
+    typeof password !== 'string'
+  ) {
     return res.status(400).json({
-      message: 'Name, email and password (8+ characters) are required'
+      message: 'Please provide a valid name, email and password.'
     });
   }
 
+  const normalizedName = name.trim();
   const normalizedEmail = email.trim().toLowerCase();
 
-  if (await Therapist.findOne({ email: normalizedEmail })) {
-    return res.status(409).json({
-      message: 'Email already registered'
+  // Validate required fields and lengths.
+  if (
+    !normalizedName ||
+    normalizedName.length > 80 ||
+    !normalizedEmail ||
+    normalizedEmail.length > 254 ||
+    password.length < 8 ||
+    password.length > 128
+  ) {
+    return res.status(400).json({
+      message: 'Name, valid email and password (8–128 characters) are required.'
     });
   }
 
-  let slug = makeSlug(name);
+  // Validate email format.
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  if (!emailRegex.test(normalizedEmail)) {
+    return res.status(400).json({
+      message: 'Please enter a valid email address.'
+    });
+  }
+
+  // Check whether the email is already registered.
+  const existingTherapist = await Therapist.findOne({
+    email: normalizedEmail
+  });
+
+  if (existingTherapist) {
+    return res.status(409).json({
+      message: 'Email already registered.'
+    });
+  }
+
+  // Generate a unique therapist profile slug.
+  let slug = makeSlug(normalizedName);
   const base = slug;
   let n = 1;
 
@@ -45,23 +81,44 @@ export async function register(req, res) {
     slug = `${base}-${++n}`;
   }
 
-  const therapist = await Therapist.create({
-    name,
-    email: normalizedEmail,
-    password_hash: await bcrypt.hash(password, 12),
-    slug
-  });
+  try {
+    const therapist = await Therapist.create({
+      name: normalizedName,
+      email: normalizedEmail,
+      password_hash: await bcrypt.hash(password, 12),
+      slug
+    });
 
-  res.status(201).json({
-    token: tokenFor(therapist._id),
-    therapist: therapist.toJSON()
-  });
+    return res.status(201).json({
+      token: tokenFor(therapist._id),
+      therapist: therapist.toJSON()
+    });
+  } catch (error) {
+    // Handle duplicate-key errors caused by simultaneous requests.
+    if (error.code === 11000) {
+      if (error.keyPattern?.email || error.keyValue?.email) {
+        return res.status(409).json({
+          message: 'Email already registered.'
+        });
+      }
+
+      if (error.keyPattern?.slug || error.keyValue?.slug) {
+        return res.status(409).json({
+          message: 'Unable to create a unique profile URL. Please try again.'
+        });
+      }
+    }
+
+    throw error;
+  }
 }
 
+// Login an existing therapist
 export async function login(req, res) {
   const email = String(req.body.email || '').trim().toLowerCase();
 
   const therapist = await Therapist.findOne({ email }).select('+password_hash');
+
   if (
     !therapist ||
     !(await bcrypt.compare(
@@ -80,6 +137,7 @@ export async function login(req, res) {
   });
 }
 
+// Get the currently authenticated therapist
 export async function me(req, res) {
   res.json({ therapist: req.therapist });
 }
@@ -130,7 +188,7 @@ ${resetUrl}
 
 This link expires in 15 minutes. If you did not request this, you can ignore this email.`,
       html: `
-        <div style="font-family: Arial, sans-serif; max-width: 520px; margin: auto; padding: 24px; color: #343039;">
+        <div style="font-family: Arial, sans-serif; max-width: 520px; margin: auto;padding: 24px; color: #343039;">
           <h2>Reset your Unfazed password</h2>
           <p>Hello ${therapist.name},</p>
           <p>We received a request to reset your password.</p>
@@ -166,9 +224,13 @@ export async function resetPassword(req, res) {
   const { token } = req.params;
   const { password } = req.body;
 
-  if (!password || password.length < 8) {
+  if (
+    typeof password !== 'string' ||
+    password.length < 8 ||
+    password.length > 128
+  ) {
     return res.status(400).json({
-      message: 'Password must be at least 8 characters long.'
+      message: 'Password must be between 8 and 128 characters long.'
     });
   }
 

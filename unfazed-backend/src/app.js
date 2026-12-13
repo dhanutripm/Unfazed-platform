@@ -1,4 +1,3 @@
-
 import express from 'express';
 import cors from 'cors';
 
@@ -10,11 +9,34 @@ import errorHandler from './middleware/errorHandler.js';
 
 const app = express();
 
+// Allow configured frontend URLs and local development URLs.
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://172.16.24.116:5173',
+  ...(process.env.CLIENT_URL || '')
+    .split(',')
+    .map((url) => url.trim())
+    .filter(Boolean)
+    .map((url) => url.replace(/\/+$/, ''))
+];
+
 app.use(cors({
-  origin: [
-    'http://localhost:5173',
-    'http://172.16.24.116:5173'
-  ],
+  origin: (origin, callback) => {
+    // Allow requests without an Origin header (e.g. server-to-server).
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    const normalizedOrigin = origin.replace(/\/+$/, '');
+
+    if (allowedOrigins.includes(normalizedOrigin)) {
+      return callback(null, true);
+    }
+
+    // Browser requests from unapproved origins receive no CORS permission.
+    return callback(null, false);
+  },
   credentials: true
 }));
 
