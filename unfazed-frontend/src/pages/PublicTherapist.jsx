@@ -67,9 +67,29 @@ export default function PublicTherapist() {
           </span>
 
           <div className="profile-avatar">
-            {t.name?.split(' ').map((x) => x[0]).join('')}
-          </div>
+  {t.avatar ? (
+    <img
+      src={t.avatar}
+      alt={`${t.name} profile`}
+      onError={(e) => {
+        e.currentTarget.style.display = 'none';
+        e.currentTarget.nextElementSibling.style.display = 'flex';
+      }}
+    />
+  ) : null}
 
+  <span
+    style={{
+      display: t.avatar ? 'none' : 'flex',
+      width: '100%',
+      height: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
+    }}
+  >
+    {t.name?.split(' ').map((x) => x[0]).join('')}
+  </span>
+</div>
           <h1>{t.name}</h1>
 
           <h3>
