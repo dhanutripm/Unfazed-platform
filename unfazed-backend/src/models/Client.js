@@ -5,26 +5,49 @@ const schema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: true
+      required: true,
+      trim: true,
+      minlength: 2,
+      maxlength: 100
     },
 
-    email: String,
-    phone: String,
+    email: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      maxlength: 254,
+      default: ''
+    },
+
+    phone: {
+      type: String,
+      trim: true,
+      maxlength: 10,
+      default: '',
+      validate: {
+        validator: value => !value || /^\d{10}$/.test(value),
+        message: 'Phone number must contain exactly 10 digits.'
+      }
+    },
 
     therapist_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Therapist',
-      required: true
+      required: true,
+      immutable: true
     },
 
     status: {
       type: String,
+      enum: ['active', 'inactive'],
       default: 'active'
     },
 
-    tags: [String],
+    tags: {
+      type: [String],
+      default: []
+    },
 
-    // Client intake information
     intake: {
       type: mongoose.Schema.Types.Mixed,
       default: {}
@@ -45,7 +68,6 @@ const schema = new mongoose.Schema(
       default: null
     },
 
-    // Digital consent record
     consent: {
       accepted: {
         type: Boolean,

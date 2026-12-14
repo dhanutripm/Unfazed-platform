@@ -51,8 +51,15 @@ export async function assertFeature(therapistId, featureKey) {
 
 export async function getClientLimit(therapistId) {
   const { tier } = await getTherapistTier(therapistId);
+  const limit = tier.caps?.activeClients ?? 5;
 
-  return tier.caps?.activeClients ?? 5;
+  if (!Number.isInteger(limit) || limit < -1) {
+    const error = new Error('The active-client limit is incorrectly configured.');
+    error.status = 500;
+    throw error;
+  }
+
+  return limit;
 }
 
 export async function assertCanAddClient(therapistId) {

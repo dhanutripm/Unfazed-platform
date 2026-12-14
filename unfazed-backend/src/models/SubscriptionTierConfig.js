@@ -1,3 +1,4 @@
+
 import mongoose from 'mongoose';
 
 const schema = new mongoose.Schema(
@@ -7,16 +8,23 @@ const schema = new mongoose.Schema(
       required: true,
       unique: true,
       lowercase: true,
-      trim: true
+      trim: true,
+      minlength: 2,
+      maxlength: 30
     },
 
     displayName: {
       type: String,
-      required: true
+      required: true,
+      trim: true,
+      minlength: 2,
+      maxlength: 50
     },
 
     description: {
       type: String,
+      trim: true,
+      maxlength: 300,
       default: ''
     },
 
@@ -29,7 +37,13 @@ const schema = new mongoose.Schema(
     caps: {
       activeClients: {
         type: Number,
-        default: 5
+        default: 5,
+        min: -1,
+        validate: {
+          validator: value =>
+            Number.isInteger(value) && value >= -1,
+          message: 'Active client limit must be a non-negative integer or -1 for unlimited.'
+        }
       }
     },
 

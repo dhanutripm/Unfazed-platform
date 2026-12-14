@@ -91,14 +91,20 @@ export const listClients = async (req, res) => {
 
 export const createClient = async (req, res) => {
   try {
+    const { name, email, phone, status, tags } = req.body || {};
+
     await assertCanAddClient(req.therapist._id);
 
-    const c = await Client.create({
-      ...req.body,
+    const client = await Client.create({
+      name,
+      email,
+      phone,
+      status,
+      tags,
       therapist_id: req.therapist._id
     });
 
-    res.status(201).json(c);
+    res.status(201).json(client);
   } catch (error) {
     console.error('Create client error:', error);
 
@@ -118,13 +124,37 @@ export const updateClient = async (req, res) => {
     });
 
     if (!existingClient) {
-      return res.sendStatus(404);
+      return res.status(404).json({
+        message: 'Client not found.'
+      });
+    }
+
+    const allowedFields = [
+      'name',
+      'email',
+      'phone',
+      'status',
+      'tags'
+    ];
+
+    const updates = {};
+
+    for (const field of allowedFields) {
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, field)) {
+        updates[field] = req.body[field];
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({
+        message: 'No valid client fields were provided.'
+      });
     }
 
     // Check the subscription limit when reactivating an inactive client.
     if (
       existingClient.status !== 'active' &&
-      req.body.status === 'active'
+      updates.status === 'active'
     ) {
       await assertCanAddClient(req.therapist._id);
     }
@@ -134,8 +164,11 @@ export const updateClient = async (req, res) => {
         _id: req.params.id,
         therapist_id: req.therapist._id
       },
-      req.body,
-      { new: true, runValidators: true }
+      { $set: updates },
+      {
+        new: true,
+        runValidators: true
+      }
     );
 
     res.json(updatedClient);

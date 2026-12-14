@@ -23,6 +23,40 @@ const frontendDist = path.resolve(
 
 const frontendIndex = path.join(frontendDist, 'index.html');
 
+// Configure allowed frontend origins.
+const isProduction = process.env.NODE_ENV === 'production';
+
+const clientOrigins = (process.env.CLIENT_URL || '')
+  .split(',')
+  .map(url => url.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+const allowedOrigins = isProduction
+  ? clientOrigins
+  : [
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+      'http://172.16.24.116:5173',
+      ...clientOrigins
+    ];
+
+if (isProduction && allowedOrigins.length === 0) {
+  throw new Error('CLIENT_URL must be configured in production.');
+}
+
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes(origin.replace(/\/+$/, ''))) {
+      return callback(null, true);
+    }
+
+    return callback(new Error('Origin not allowed by CORS.'));
+  },
+  credentials: true
+}));
+
+app.use(express.json({ limit: '2mb' }));
+
 // Escape database values before inserting them into HTML.
 const escapeHtml = (value = '') =>
   String(value)
@@ -44,37 +78,6 @@ const getValidImageUrl = (value) => {
     return '';
   }
 };
-
-// Allowed frontend origins.
-const allowedOrigins = [
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'http://172.16.24.116:5173',
-  ...(process.env.CLIENT_URL || '')
-    .split(',')
-    .map((url) => url.trim())
-    .filter(Boolean)
-    .map((url) => url.replace(/\/+$/, ''))
-];
-
-app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin) {
-      return callback(null, true);
-    }
-
-    const normalizedOrigin = origin.replace(/\/+$/, '');
-
-    if (allowedOrigins.includes(normalizedOrigin)) {
-      return callback(null, true);
-    }
-
-    return callback(null, false);
-  },
-  credentials: true
-}));
-
-app.use(express.json({ limit: '2mb' }));
 
 // Prevent private chat and invitation responses from being cached.
 app.use('/api/chat', (req, res, next) => {
@@ -191,9 +194,6 @@ app.use((req, res, next) => {
 
 // Serve the production React build when available.
 if (fs.existsSync(frontendDist)) {
-
-  // Serve JS, CSS, images and other static assets.
-  // index:false prevents Express from serving raw metadata placeholders.
   app.use(express.static(frontendDist, {
     index: false
   }));
