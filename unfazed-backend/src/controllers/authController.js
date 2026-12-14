@@ -9,8 +9,27 @@ import { makeSlug } from '../utils/slug.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const tokenFor = (id) =>
-  jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '7d' });
+const getJwtSecret = () => {
+  const secret = process.env.JWT_SECRET?.trim();
+  return secret || null;
+};
+
+const tokenFor = (id) => {
+  const secret = getJwtSecret();
+
+  if (!secret) {
+    throw new Error('JWT_SECRET is not configured.');
+  }
+
+  return jwt.sign(
+    { id: String(id) },
+    secret,
+    {
+      expiresIn: '7d',
+      algorithm: 'HS256'
+    }
+  );
+};
 
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
@@ -32,9 +51,16 @@ const escapeHtml = (value) =>
   })[character]);
 
 // Register a new therapist
-export async function register(req, res) {
-  const { name, email, password } = req.body || {};
+ export async function register(req, res) {
+  if (!getJwtSecret()) {
+    console.error('JWT_SECRET is not configured.');
 
+    return res.status(500).json({
+      message: 'Authentication service is not configured.'
+    });
+  }
+
+  const { name, email, password } = req.body || {};
   if (
     typeof name !== 'string' ||
     typeof email !== 'string' ||
@@ -112,9 +138,16 @@ export async function register(req, res) {
 }
 
 // Login an existing therapist
-export async function login(req, res) {
-  const { email, password } = req.body || {};
+ export async function login(req, res) {
+  if (!getJwtSecret()) {
+    console.error('JWT_SECRET is not configured.');
 
+    return res.status(500).json({
+      message: 'Authentication service is not configured.'
+    });
+  }
+
+  const { email, password } = req.body || {};
   if (
     typeof email !== 'string' ||
     typeof password !== 'string'
