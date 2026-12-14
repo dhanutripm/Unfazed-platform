@@ -1,3 +1,4 @@
+
 import express from 'express';
 import cors from 'cors';
 
@@ -23,7 +24,7 @@ const allowedOrigins = [
 
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests without an Origin header (e.g. server-to-server).
+    // Allow requests without an Origin header.
     if (!origin) {
       return callback(null, true);
     }
@@ -34,12 +35,13 @@ app.use(cors({
       return callback(null, true);
     }
 
-    // Browser requests from unapproved origins receive no CORS permission.
+    // Block requests from unapproved origins.
     return callback(null, false);
   },
   credentials: true
 }));
 
+// Parse incoming JSON requests.
 app.use(express.json({ limit: '2mb' }));
 
 // Protect private chat and invitation responses from browser caching.
@@ -50,6 +52,7 @@ app.use('/api/chat', (req, res, next) => {
   next();
 });
 
+// API health check.
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
@@ -57,11 +60,20 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// API routes.
 app.use('/api/auth', authRoutes);
 app.use('/api/therapists', therapistRoutes);
 app.use('/api', coreRoutes);
 app.use('/api/chat', chatRoutes);
 
+// Handle unknown routes.
+app.use((req, res, next) => {
+  res.status(404).json({
+    message: 'The requested API endpoint was not found.'
+  });
+});
+
+// Central error handler must remain last.
 app.use(errorHandler);
 
 export default app;

@@ -7,7 +7,9 @@ import nodemailer from 'nodemailer';
 import Therapist from '../models/Therapist.js';
 import { makeSlug } from '../utils/slug.js';
 
-const tokenFor = id =>
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const tokenFor = (id) =>
   jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '7d' });
 
 const transporter = nodemailer.createTransport({
@@ -20,11 +22,19 @@ const transporter = nodemailer.createTransport({
   }
 });
 
+const escapeHtml = (value) =>
+  String(value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+
 // Register a new therapist
 export async function register(req, res) {
   const { name, email, password } = req.body || {};
 
-  // Validate input types.
   if (
     typeof name !== 'string' ||
     typeof email !== 'string' ||
@@ -38,12 +48,12 @@ export async function register(req, res) {
   const normalizedName = name.trim();
   const normalizedEmail = email.trim().toLowerCase();
 
-  // Validate required fields and lengths.
   if (
     !normalizedName ||
     normalizedName.length > 80 ||
     !normalizedEmail ||
     normalizedEmail.length > 254 ||
+    !EMAIL_REGEX.test(normalizedEmail) ||
     password.length < 8 ||
     password.length > 128
   ) {
@@ -52,16 +62,6 @@ export async function register(req, res) {
     });
   }
 
-  // Validate email format.
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-  if (!emailRegex.test(normalizedEmail)) {
-    return res.status(400).json({
-      message: 'Please enter a valid email address.'
-    });
-  }
-
-  // Check whether the email is already registered.
   const existingTherapist = await Therapist.findOne({
     email: normalizedEmail
   });
@@ -72,7 +72,6 @@ export async function register(req, res) {
     });
   }
 
-  // Generate a unique therapist profile slug.
   let slug = makeSlug(normalizedName);
   const base = slug;
   let n = 1;
@@ -94,7 +93,6 @@ export async function register(req, res) {
       therapist: therapist.toJSON()
     });
   } catch (error) {
-    // Handle duplicate-key errors caused by simultaneous requests.
     if (error.code === 11000) {
       if (error.keyPattern?.email || error.keyValue?.email) {
         return res.status(409).json({
@@ -115,23 +113,45 @@ export async function register(req, res) {
 
 // Login an existing therapist
 export async function login(req, res) {
-  const email = String(req.body.email || '').trim().toLowerCase();
+  const { email, password } = req.body || {};
 
-  const therapist = await Therapist.findOne({ email }).select('+password_hash');
+  if (
+    typeof email !== 'string' ||
+    typeof password !== 'string'
+  ) {
+    return res.status(400).json({
+      message: 'Please provide your email and password.'
+    });
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+
+  if (
+    !normalizedEmail ||
+    normalizedEmail.length > 254 ||
+    !EMAIL_REGEX.test(normalizedEmail) ||
+    password.length < 8 ||
+    password.length > 128
+  ) {
+    return res.status(400).json({
+      message: 'Please enter a valid email and password (8–128 characters).'
+    });
+  }
+
+  const therapist = await Therapist.findOne({
+    email: normalizedEmail
+  }).select('+password_hash');
 
   if (
     !therapist ||
-    !(await bcrypt.compare(
-      req.body.password || '',
-      therapist.password_hash
-    ))
+    !(await bcrypt.compare(password, therapist.password_hash))
   ) {
     return res.status(401).json({
       message: 'Invalid email or password'
     });
   }
 
-  res.json({
+  return res.json({
     token: tokenFor(therapist._id),
     therapist: therapist.toJSON()
   });
@@ -139,24 +159,39 @@ export async function login(req, res) {
 
 // Get the currently authenticated therapist
 export async function me(req, res) {
-  res.json({ therapist: req.therapist });
+  return res.json({
+    therapist: req.therapist
+  });
 }
 
 // Request a password reset email
 export async function forgotPassword(req, res) {
-  const email = String(req.body.email || '').trim().toLowerCase();
+  const { email } = req.body || {};
 
   const genericMessage =
     'If an account exists with this email, a password reset link will be sent.';
 
-  if (!email) {
-    return res.status(200).json({ message: genericMessage });
+  if (
+    typeof email !== 'string' ||
+    !email.trim() ||
+    email.trim().length > 254 ||
+    !EMAIL_REGEX.test(email.trim())
+  ) {
+    return res.status(200).json({
+      message: genericMessage
+    });
   }
 
-  const therapist = await Therapist.findOne({ email });
+  const normalizedEmail = email.trim().toLowerCase();
+
+  const therapist = await Therapist.findOne({
+    email: normalizedEmail
+  });
 
   if (!therapist) {
-    return res.status(200).json({ message: genericMessage });
+    return res.status(200).json({
+      message: genericMessage
+    });
   }
 
   const resetToken = crypto.randomBytes(32).toString('hex');
@@ -167,12 +202,26 @@ export async function forgotPassword(req, res) {
     .digest('hex');
 
   therapist.passwordResetToken = hashedToken;
-  therapist.passwordResetExpires = new Date(Date.now() + 15 * 60 * 1000);
+  therapist.passwordResetExpires = new Date(
+    Date.now() + 15 * 60 * 1000
+  );
 
   await therapist.save();
 
+  const clientUrl = (process.env.CLIENT_URL || '').split(',')[0].trim();
+
+  if (!clientUrl) {
+    therapist.passwordResetToken = undefined;
+    therapist.passwordResetExpires = undefined;
+    await therapist.save();
+
+    return res.status(500).json({
+      message: 'Unable to send the password reset email. Please try again later.'
+    });
+  }
+
   const resetUrl =
-    `${process.env.CLIENT_URL}/reset-password/${resetToken}`;
+    `${clientUrl.replace(/\/+$/, '')}/reset-password/${resetToken}`;
 
   try {
     await transporter.sendMail({
@@ -188,9 +237,9 @@ ${resetUrl}
 
 This link expires in 15 minutes. If you did not request this, you can ignore this email.`,
       html: `
-        <div style="font-family: Arial, sans-serif; max-width: 520px; margin: auto;padding: 24px; color: #343039;">
+        <div style="font-family: Arial, sans-serif; max-width: 520px; margin: auto; padding: 24px; color: #343039;">
           <h2>Reset your Unfazed password</h2>
-          <p>Hello ${therapist.name},</p>
+          <p>Hello ${escapeHtml(therapist.name)},</p>
           <p>We received a request to reset your password.</p>
           <p>
             <a href="${resetUrl}"
@@ -205,7 +254,9 @@ This link expires in 15 minutes. If you did not request this, you can ignore thi
       `
     });
 
-    return res.status(200).json({ message: genericMessage });
+    return res.status(200).json({
+      message: genericMessage
+    });
   } catch (error) {
     therapist.passwordResetToken = undefined;
     therapist.passwordResetExpires = undefined;
@@ -221,8 +272,8 @@ This link expires in 15 minutes. If you did not request this, you can ignore thi
 
 // Set a new password using the reset link
 export async function resetPassword(req, res) {
-  const { token } = req.params;
-  const { password } = req.body;
+  const { token } = req.params || {};
+  const { password } = req.body || {};
 
   if (
     typeof password !== 'string' ||
@@ -234,7 +285,10 @@ export async function resetPassword(req, res) {
     });
   }
 
-  if (!token) {
+  if (
+    typeof token !== 'string' ||
+    !/^[a-f0-9]{64}$/i.test(token)
+  ) {
     return res.status(400).json({
       message: 'Invalid or expired reset link.'
     });

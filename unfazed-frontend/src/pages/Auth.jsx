@@ -31,7 +31,7 @@ function PasswordToggle({ visible, onClick }) {
           strokeLinecap="round" strokeLinejoin="round">
           <path d="M3 3l18 18" />
           <path d="M10.6 10.6a2 2 0 002.8 2.8" />
-          <path d="M9.9 5.2A10.8 10.8 0 0112 5c5 0 8.5 4.5 9.5 7-.4 1-1.1 2-2 2.9"/>
+          <path d="M9.9 5.2A10.8 10.8 0 0112 5c5 0 8.5 4.59.5 7-.4 1-1.1 2-2 2.9" />
           <path d="M6.2 6.2C3.9 7.7 2.7 10 2.5 12c1 2.5 4.5 7 9.5 7 1.2 0 2.3-.3 3.3-.7" />
         </svg>
       ) : (
@@ -66,11 +66,44 @@ export default function Auth({ mode = 'login' }) {
 
   const submit = async (e) => {
     e.preventDefault();
-    setBusy(true);
     setError('');
 
+    const name = form.name.trim();
+    const email = form.email.trim().toLowerCase();
+    const password = form.password;
+
+    if (register && (!name || name.length > 80)) {
+      setError('Name must be between 1 and 80 characters.');
+      return;
+    }
+
+    if (!email || email.length > 254) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
+    if (password.length < 8 || password.length > 128) {
+      setError('Password must be between 8 and 128 characters.');
+      return;
+    }
+
+    setBusy(true);
+
     try {
-      await login(form, register ? 'register' : 'login');
+      await login(
+        {
+          ...(register ? { name } : {}),
+          email,
+          password
+        },
+        register ? 'register' : 'login'
+      );
+
       nav('/dashboard');
     } catch (err) {
       const message = err.response?.data?.message;
@@ -126,12 +159,15 @@ export default function Auth({ mode = 'login' }) {
             <label>
               Full name
               <input
+                type="text"
                 required
+                maxLength={80}
                 value={form.name}
                 onChange={(e) =>
                   setForm({ ...form, name: e.target.value })
                 }
                 placeholder="Dr. your name"
+                autoComplete="name"
               />
             </label>
           )}
@@ -141,11 +177,13 @@ export default function Auth({ mode = 'login' }) {
             <input
               type="email"
               required
+              maxLength={254}
               value={form.email}
               onChange={(e) =>
                 setForm({ ...form, email: e.target.value })
               }
               placeholder="you@example.com"
+              autoComplete="email"
             />
           </label>
 
@@ -155,13 +193,17 @@ export default function Auth({ mode = 'login' }) {
             <div style={{ position: 'relative' }}>
               <input
                 type={showPassword ? 'text' : 'password'}
-                minLength="8"
+                minLength={8}
+                maxLength={128}
                 required
                 value={form.password}
                 onChange={(e) =>
                   setForm({ ...form, password: e.target.value })
                 }
                 placeholder="At least 8 characters"
+                autoComplete={
+                  register ? 'new-password' : 'current-password'
+                }
                 style={{ paddingRight: '45px' }}
               />
 
