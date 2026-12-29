@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import api from '../api/axiosInstance';
 import { Navbar, Footer } from '../components/common';
+import PublicBooking from '../components/PublicBooking';
 
 export default function PublicTherapist() {
   const { slug } = useParams();
@@ -199,6 +200,8 @@ export default function PublicTherapist() {
                 </table>
               </div>
             </section>
+
+            <PublicBooking slug={slug} />
 
           </div>
 

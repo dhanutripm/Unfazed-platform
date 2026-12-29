@@ -1,5 +1,10 @@
 
 import Therapist from '../models/Therapist.js';
+import Availability from '../models/Availability.js';
+import Session from '../models/Session.js';
+import Client from '../models/Client.js';
+import { assertCanAddClient } from '../services/entitlementService.js';
+import { bookSession } from './coreController.js';
 import { makeSlug } from '../utils/slug.js';
 
 const isValidString = (value, maxLength) =>
@@ -250,4 +255,305 @@ export async function publicProfile(req, res) {
   return res.json({
     therapist
   });
+}
+
+// Return public scheduling information without exposing client details.
+export async function publicAvailability(req, res) {
+  try {
+    const { from, to } = req.query;
+
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+    const isValidDate = value => {
+      if (typeof value !== 'string' || !datePattern.test(value)) {
+        return false;
+      }
+
+      const parsed = new Date(`${value}T00:00:00.000Z`);
+
+      return !Number.isNaN(parsed.getTime()) &&
+        parsed.toISOString().slice(0, 10) === value;
+    };
+
+    if (!isValidDate(from) || !isValidDate(to)) {
+      return res.status(400).json({
+        message: 'Provide valid from and to dates in YYYY-MM-DD format.'
+      });
+    }
+
+    const fromDate = new Date(`${from}T00:00:00.000Z`);
+    const toDate = new Date(`${to}T00:00:00.000Z`);
+    const rangeDays = (toDate - fromDate) / 86400000;
+
+    if (rangeDays < 0 || rangeDays > 44) {
+      return res.status(400).json({
+        message: 'The date range must be between 1 and 45 days.'
+      });
+    }
+
+    const therapist = await Therapist.findOne({
+      slug: req.params.slug,
+      isPublished: true
+    }).select('_id');
+
+    if (!therapist) {
+      return res.status(404).json({
+        message: 'Therapist not found.'
+      });
+    }
+
+    const availability = await Availability.findOne({
+      therapist_id: therapist._id
+    }).lean();
+
+    const timezone = availability?.timezone || 'Asia/Kolkata';
+
+    try {
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: timezone
+      });
+    } catch {
+      return res.status(500).json({
+        message: 'The therapist availability timezone is invalid.'
+      });
+    }
+
+    // Query a wider UTC range.
+    // Keep sessions from adjacent local dates because they may overlap
+    // appointment slots near the beginning or end of the requested range.
+    const queryStart = new Date(
+      fromDate.getTime() - 2 * 86400000
+    );
+
+    const queryEnd = new Date(
+      toDate.getTime() + 3 * 86400000
+    );
+
+    const sessions = await Session.find({
+      therapist_id: therapist._id,
+      status: { $ne: 'cancelled' },
+      startsAt: {
+        $gte: queryStart,
+        $lt: queryEnd
+      }
+    })
+      .select('startsAt duration -_id')
+      .lean();
+
+    const bookedSessions = sessions.map(session => ({
+      startsAt: session.startsAt,
+      duration: session.duration || 60
+    }));
+
+    return res.json({
+      timezone,
+      weekly: availability?.weekly || [],
+      overrides: availability?.overrides || [],
+      blockedSlots: availability?.blockedSlots || [],
+      bufferMinutes: availability?.bufferMinutes ?? 0,
+      durations: availability?.durations?.length
+        ? availability.durations
+        : [30, 45, 60, 90],
+      bookedSessions
+    });
+  } catch (error) {
+    console.error('Public availability error:', error);
+
+    return res.status(500).json({
+      message: 'Unable to load availability right now.'
+    });
+  }
+}
+
+// Public appointment booking
+export async function publicBookSession(req, res) {
+  let createdClient = null;
+
+  try {
+    const {
+      name,
+      email,
+      phone = '',
+      startsAt,
+      duration,
+      consent
+    } = req.body || {};
+
+    const cleanName = typeof name === 'string'
+      ? name.trim()
+      : '';
+
+    const cleanEmail = typeof email === 'string'
+      ? email.trim().toLowerCase()
+      : '';
+
+    const cleanPhone = typeof phone === 'string'
+      ? phone.trim()
+      : '';
+
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      return res.status(400).json({
+        message: 'Enter a name between 2 and 100 characters.'
+      });
+    }
+
+    if (
+      cleanEmail.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)
+    ) {
+      return res.status(400).json({
+        message: 'Enter a valid email address.'
+      });
+    }
+
+    if (cleanPhone && !/^\d{10}$/.test(cleanPhone)) {
+      return res.status(400).json({
+        message: 'Phone number must contain exactly 10 digits.'
+      });
+    }
+
+    if (consent !== true) {
+      return res.status(400).json({
+        message: 'Please accept the consent checkbox before booking.'
+      });
+    }
+
+    if (
+      typeof startsAt !== 'string' ||
+      !/(Z|[+-]\d{2}:\d{2})$/.test(startsAt) ||
+      Number.isNaN(new Date(startsAt).getTime())
+    ) {
+      return res.status(400).json({
+        message: 'Provide a valid appointment date and time with a timezone.'
+      });
+    }
+
+    if (![30, 45, 60, 90].includes(Number(duration))) {
+      return res.status(400).json({
+        message: 'Choose a valid session duration.'
+      });
+    }
+
+    const therapist = await Therapist.findOne({
+      slug: req.params.slug,
+      isPublished: true
+    }).select('_id');
+
+    if (!therapist) {
+      return res.status(404).json({
+        message: 'Therapist not found or profile is not published.'
+      });
+    }
+
+    let client = await Client.findOne({
+      therapist_id: therapist._id,
+      email: cleanEmail
+    });
+
+    if (client && client.status === 'inactive') {
+      return res.status(409).json({
+        message: 'This email belongs to an inactive client. Please contact the therapist.'
+      });
+    }
+
+    // Create a new client only when one does not already exist.
+    if (!client) {
+      await assertCanAddClient(therapist._id);
+
+      client = await Client.create({
+        therapist_id: therapist._id,
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        status: 'active',
+        consent: {
+          accepted: true,
+          at: new Date()
+        }
+      });
+
+      createdClient = client;
+    }
+
+    // Reuse the existing transactional booking and all its validation.
+    let bookingStatus = 200;
+    let bookingResponse = null;
+
+    const bookingRes = {
+      status(code) {
+        bookingStatus = code;
+        return this;
+      },
+
+      json(payload) {
+        bookingResponse = payload;
+        return this;
+      }
+    };
+
+    await bookSession(
+      {
+        therapist: { _id: therapist._id },
+        body: {
+          client_id: client._id,
+          startsAt,
+          duration: Number(duration),
+          type: 'Individual therapy'
+        }
+      },
+      bookingRes
+    );
+
+    // If booking failed, remove the newly created client.
+    if (bookingStatus >= 400) {
+      if (createdClient) {
+        await Client.deleteOne({
+          _id: createdClient._id
+        });
+      }
+
+      return res.status(bookingStatus).json(bookingResponse);
+    }
+
+    // Update an existing client's details only after successful booking.
+    if (!createdClient) {
+      client.name = cleanName;
+
+      if (cleanPhone) {
+        client.phone = cleanPhone;
+      }
+
+      client.consent = {
+        accepted: true,
+        at: new Date()
+      };
+
+      // Do not turn a successful booking into a failed response
+      // if this optional profile update encounters an error.
+      await client.save().catch(error => {
+        console.error(
+          'Client profile update after booking failed:',
+          error
+        );
+      });
+    }
+
+    return res.status(bookingStatus).json(bookingResponse);
+  } catch (error) {
+    console.error('Public booking error:', error);
+
+    if (createdClient) {
+      await Client.deleteOne({
+        _id: createdClient._id
+      }).catch(cleanupError => {
+        console.error('New client cleanup failed:', cleanupError);
+      });
+    }
+
+    return res.status(error.status || 500).json({
+      message: error.status
+        ? error.message
+        : 'Unable to complete your booking right now. Please try again.'
+    });
+  }
 }

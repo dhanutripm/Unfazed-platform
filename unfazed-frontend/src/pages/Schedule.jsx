@@ -14,11 +14,12 @@ const DAYS = [
   'Saturday'
 ];
 
-const DEFAULT_DURATIONS = [30, 45, 60];
+const DEFAULT_DURATIONS = [30, 45, 60, 90];
 
 const EMPTY_AVAILABILITY = {
   weekly: [],
   overrides: [],
+  blockedSlots: [],
   bufferMinutes: 0,
   durations: DEFAULT_DURATIONS
 };
@@ -35,6 +36,12 @@ const EMPTY_OVERRIDE = {
   start: '',
   end: '',
   blocked: false
+};
+
+const EMPTY_BLOCKED_SLOT = {
+  date: '',
+  start: '',
+  end: ''
 };
 
 function dateKey(value) {
@@ -102,6 +109,7 @@ export default function Schedule() {
 
   const [booking, setBooking] = useState(EMPTY_BOOKING);
   const [override, setOverride] = useState(EMPTY_OVERRIDE);
+  const [blockedSlot, setBlockedSlot] = useState(EMPTY_BLOCKED_SLOT);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -140,6 +148,9 @@ export default function Schedule() {
           : [],
         overrides: Array.isArray(savedAvailability.overrides)
           ? savedAvailability.overrides
+          : [],
+        blockedSlots: Array.isArray(savedAvailability.blockedSlots)
+          ? savedAvailability.blockedSlots
           : [],
         durations:
           Array.isArray(savedAvailability.durations) &&
@@ -245,6 +256,7 @@ export default function Schedule() {
       await api.put('/availability', {
         weekly: availability.weekly,
         overrides: availability.overrides,
+        blockedSlots: availability.blockedSlots,
         bufferMinutes: Math.max(
           0,
           Number(availability.bufferMinutes) || 0
@@ -322,6 +334,66 @@ export default function Schedule() {
         item => dateKey(item.date) !== dateKey(date)
       )
     }));
+  };
+
+  // BLOCKED TIME SLOTS
+
+  const addBlockedSlot = () => {
+    setMessage('');
+    setError('');
+
+    if (!blockedSlot.date || !blockedSlot.start || !blockedSlot.end) {
+      setError('Please enter a date, start time and end time.');
+      return;
+    }
+
+    if (blockedSlot.date < dateKey(new Date())) {
+      setError('You cannot block a past date.');
+      return;
+    }
+
+    if (blockedSlot.start >= blockedSlot.end) {
+      setError('Blocked slot end time must be after start time.');
+      return;
+    }
+
+    const alreadyExists = availability.blockedSlots.some(
+      item =>
+        dateKey(item.date) === blockedSlot.date &&
+        item.start === blockedSlot.start &&
+        item.end === blockedSlot.end
+    );
+
+    if (alreadyExists) {
+      setError('This blocked time slot already exists.');
+      return;
+    }
+
+    setAvailability(previous => ({
+      ...previous,
+      blockedSlots: [
+        ...previous.blockedSlots,
+        { ...blockedSlot }
+      ]
+    }));
+
+    setBlockedSlot(EMPTY_BLOCKED_SLOT);
+    setMessage('Blocked slot added. Save availability to apply it.');
+  };
+
+  const removeBlockedSlot = (slotToRemove) => {
+    setAvailability(previous => ({
+      ...previous,
+      blockedSlots: previous.blockedSlots.filter(
+        item => !(
+          dateKey(item.date) === dateKey(slotToRemove.date) &&
+          item.start === slotToRemove.start &&
+          item.end === slotToRemove.end
+        )
+      )
+    }));
+
+    setMessage('Blocked slot removed. Save availability to apply the change.');
   };
 
   // BOOKING VALIDATION
@@ -803,6 +875,109 @@ export default function Schedule() {
                 disabled={saving}
               >
                 {saving ? 'Saving...' : 'Save Special Dates'}
+              </button>
+            </div>
+          </section>
+
+          {/* BLOCKED TIME SLOTS */}
+
+          <section className="card schedule-section">
+            <h2>Blocked Time Slots</h2>
+
+            <p>
+              Block specific time periods when you are unavailable.
+              Clients cannot book appointments during these times.
+            </p>
+
+            <div className="booking-grid">
+              <div className="form-group">
+                <label>Date</label>
+                <input
+                  type="date"
+                  min={dateKey(new Date())}
+                  value={blockedSlot.date}
+                  onChange={event =>
+                    setBlockedSlot(previous => ({
+                      ...previous,
+                      date: event.target.value
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="form-group">
+                <label>Start Time</label>
+                <input
+                  type="time"
+                  value={blockedSlot.start}
+                  onChange={event =>
+                    setBlockedSlot(previous => ({
+                      ...previous,
+                      start: event.target.value
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="form-group">
+                <label>End Time</label>
+                <input
+                  type="time"
+                  value={blockedSlot.end}
+                  onChange={event =>
+                    setBlockedSlot(previous => ({
+                      ...previous,
+                      end: event.target.value
+                    }))
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={addBlockedSlot}
+              >
+                Add Blocked Slot
+              </button>
+            </div>
+
+            {availability.blockedSlots.length > 0 && (
+              <div className="override-list">
+                <h3>Added Blocked Slots</h3>
+
+                {availability.blockedSlots.map((item, index) => (
+                  <div
+                    className="override-row"
+                    key={`${dateKey(item.date)}-${item.start}-${item.end}-${index}`}
+                  >
+                    <div>
+                      <strong>{dateKey(item.date)}</strong>
+                      <p>{item.start} - {item.end}</p>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="danger-button"
+                      onClick={() => removeBlockedSlot(item)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="primary-button"
+                onClick={saveAvailability}
+                disabled={saving}
+              >
+                {saving ? 'Saving...' : 'Save Blocked Slots'}
               </button>
             </div>
           </section>

@@ -369,3 +369,151 @@
   align-items: center;
   justify-content: center;
 }
+
+/* Public appointment booking */
+.public-booking {
+  margin-top: 55px !important;
+  padding: 30px !important;
+  background: #f5f5f0;
+  border: 1px solid #e2e5dc;
+}
+
+.public-booking > p {
+  color: #758076;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.booking-timezone-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin: 20px 0;
+  color: #59685c;
+  font-size: 12px;
+}
+
+.public-slot-section {
+  margin-top: 28px;
+}
+
+.public-slot-section h3,
+.public-booking-form h3 {
+  color: #263a31;
+  font: 21px 'Playfair Display', serif;
+  margin-bottom: 16px;
+}
+
+.public-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.public-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 10px;
+  border: 1px solid #cbd5c8;
+  background: #fff;
+  color: #34483b;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.public-slot:hover,
+.public-slot.selected {
+  background: #34483b;
+  border-color: #34483b;
+  color: #fff;
+}
+
+.public-slot small {
+  font-size: 10px;
+}
+
+.selected-appointment {
+  margin: 22px 0;
+  padding: 16px;
+  background: #e9eee7;
+  color: #34483b;
+  font-size: 13px;
+}
+
+.selected-appointment p {
+  margin: 7px 0 0;
+}
+
+.public-booking-form {
+  margin-top: 30px;
+}
+
+.public-booking-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #34483b;
+  font-size: 12px;
+}
+
+.public-booking-form input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid #d9dcd3;
+  background: #fff;
+}
+
+.public-booking-consent {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: flex-start;
+  gap: 10px !important;
+  margin-top: 20px;
+  line-height: 1.6;
+}
+
+.public-booking-consent input {
+  margin-top: 3px;
+}
+
+.booking-error {
+  color: #a33d3d;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.booking-success {
+  color: #28734a;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.booking-no-slots {
+  color: #758076;
+  font-size: 13px;
+}
+
+.public-booking button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 560px) {
+  .public-booking {
+    padding: 20px !important;
+  }
+
+  .public-slot-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .booking-timezone-info {
+    flex-direction: column;
+    gap: 8px;
+  }
+}

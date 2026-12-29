@@ -19,17 +19,19 @@ import {
 
 import SubscriptionTierConfig from '../models/SubscriptionTierConfig.js';
 
-const TIME_ZONE = 'Asia/Kolkata';
 
-function getLocalDateParts(date) {
+const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
+
+function getLocalDateParts(date, timeZone = DEFAULT_TIME_ZONE) {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: TIME_ZONE,
+    timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit'
   }).formatToParts(date);
 
   const result = {};
+
   parts.forEach(part => {
     result[part.type] = part.value;
   });
@@ -42,23 +44,23 @@ function getLocalDateParts(date) {
   };
 }
 
-function getLocalTimeMinutes(date) {
+function getLocalTimeMinutes(date, timeZone = DEFAULT_TIME_ZONE) {
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: TIME_ZONE,
+    timeZone,
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23'
   }).formatToParts(date);
 
-  const hour = Number(parts.find(p => p.type === 'hour').value);
-  const minute = Number(parts.find(p => p.type === 'minute').value);
+  const hour = Number(parts.find(part => part.type === 'hour').value);
+  const minute = Number(parts.find(part => part.type === 'minute').value);
 
   return hour * 60 + minute;
 }
 
-function getLocalWeekday(date) {
+function getLocalWeekday(date, timeZone = DEFAULT_TIME_ZONE) {
   const weekday = new Intl.DateTimeFormat('en-US', {
-    timeZone: TIME_ZONE,
+    timeZone,
     weekday: 'long'
   }).format(date);
 
@@ -73,9 +75,16 @@ function getLocalWeekday(date) {
   ].indexOf(weekday);
 }
 
+// Availability dates are stored as UTC-midnight date-only values.
+// Do not convert them into the therapist's timezone.
 function getAvailabilityDateKey(value) {
-  return getLocalDateParts(new Date(value)).date;
+  const date = new Date(value);
+
+  return Number.isNaN(date.getTime())
+    ? ''
+    : date.toISOString().slice(0, 10);
 }
+
 
 // ==========================================
 // CLIENT MANAGEMENT
@@ -151,7 +160,6 @@ export const updateClient = async (req, res) => {
       });
     }
 
-    // Check the subscription limit when reactivating an inactive client.
     if (
       existingClient.status !== 'active' &&
       updates.status === 'active'
@@ -370,13 +378,15 @@ export const getSessions = async (req, res) => {
 };
 
 export const bookSession = async (req, res) => {
+  let transaction;
+
   try {
     const {
       startsAt,
       duration = 60,
       client_id,
       type = 'Individual therapy'
-    } = req.body;
+    } = req.body || {};
 
     const therapistId = req.therapist._id;
 
@@ -400,9 +410,7 @@ export const bookSession = async (req, res) => {
       });
     }
 
-    const now = new Date();
-
-    if (start <= now) {
+    if (start <= new Date()) {
       return res.status(400).json({
         message: 'You have selected a past date or time. Please choose a future appointment slot.'
       });
@@ -411,7 +419,6 @@ export const bookSession = async (req, res) => {
     const sessionDuration = Number(duration);
 
     if (
-      !Number.isFinite(sessionDuration) ||
       !Number.isInteger(sessionDuration) ||
       sessionDuration <= 0 ||
       sessionDuration > 240
@@ -432,161 +439,285 @@ export const bookSession = async (req, res) => {
       });
     }
 
-    const availability = await Availability.findOne({
-      therapist_id: therapistId
-    });
+    // Errors thrown inside the transaction retain their HTTP status.
+    const bookingError = (status, message) => {
+      const error = new Error(message);
+      error.statusCode = status;
+      return error;
+    };
 
-    if (!availability) {
-      return res.status(400).json({
-        message: 'Please set and save your weekly availability before booking appointments.'
-      });
-    }
+    transaction = await mongoose.startSession();
 
-    const localDate = getLocalDateParts(start).date;
-    const weekday = getLocalWeekday(start);
-    const appointmentStart = getLocalTimeMinutes(start);
-    const appointmentEnd = appointmentStart + sessionDuration;
+    let bookedSession = null;
+    let bookingTimezone = DEFAULT_TIME_ZONE;
 
-    const specialDate = (availability.overrides || []).find(
-      item => getAvailabilityDateKey(item.date) === localDate
-    );
+    await transaction.withTransaction(async () => {
+      bookedSession = null;
 
-    if (specialDate?.blocked) {
-      return res.status(400).json({
-        message: `The therapist is not available on ${localDate}. This date has been blocked.`
-      });
-    }
+      const availability = await Availability.findOne({
+        therapist_id: therapistId
+      }).session(transaction);
 
-    const workingHours = specialDate
-      ? specialDate
-      : (availability.weekly || []).find(
+      if (!availability) {
+        throw bookingError(
+          400,
+          'Please set and save your weekly availability before booking appointments.'
+        );
+      }
+
+      bookingTimezone =
+        availability.timezone || DEFAULT_TIME_ZONE;
+
+      // Validate the therapist's saved timezone.
+      try {
+        new Intl.DateTimeFormat('en-US', {
+          timeZone: bookingTimezone
+        });
+      } catch {
+        throw bookingError(
+          400,
+          'The therapist has an invalid timezone configured.'
+        );
+      }
+
+      // Serialize bookings for this therapist.
+      // Concurrent booking transactions must write to this same document.
+      const currentRevision = Number(availability.revision) || 0;
+
+      const lockedAvailability = await Availability.findOneAndUpdate(
+        {
+          _id: availability._id,
+          $or: [
+            { revision: currentRevision },
+            { revision: { $exists: false } }
+          ]
+        },
+        {
+          $inc: {
+            revision: 1
+          }
+        },
+        {
+          new: true,
+          session: transaction
+        }
+      );
+
+      if (!lockedAvailability) {
+        throw bookingError(
+          409,
+          'Availability changed while booking. Please try again.'
+        );
+      }
+
+      const localDate = getLocalDateParts(
+        start,
+        bookingTimezone
+      ).date;
+
+      const weekday = getLocalWeekday(
+        start,
+        bookingTimezone
+      );
+
+      const appointmentStart = getLocalTimeMinutes(
+        start,
+        bookingTimezone
+      );
+
+      const appointmentEnd =
+        appointmentStart + sessionDuration;
+
+      const specialDate = (
+        lockedAvailability.overrides || []
+      ).find(item =>
+        getAvailabilityDateKey(item.date) === localDate
+      );
+
+      if (specialDate?.blocked) {
+        throw bookingError(
+          400,
+          `The therapist is not available on ${localDate}. This date has been blocked.`
+        );
+      }
+
+      const workingHours = specialDate ||
+        (lockedAvailability.weekly || []).find(
           item => Number(item.day) === weekday
         );
 
-    if (!workingHours) {
-      const dayName = new Intl.DateTimeFormat('en-IN', {
-        timeZone: TIME_ZONE,
-        weekday: 'long'
-      }).format(start);
+      if (!workingHours) {
+        const dayName = new Intl.DateTimeFormat('en-IN', {
+          timeZone: bookingTimezone,
+          weekday: 'long'
+        }).format(start);
 
-      return res.status(400).json({
-        message: `The therapist is not available on ${dayName}, ${localDate}. Please choose another day.`
+        throw bookingError(
+          400,
+          `The therapist is not available on ${dayName}, ${localDate}. Please choose another day.`
+        );
+      }
+
+      const openingTime = workingHours.start;
+      const closingTime = workingHours.end;
+
+      if (
+        !openingTime ||
+        !closingTime ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(openingTime) ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(closingTime) ||
+        openingTime >= closingTime
+      ) {
+        throw bookingError(
+          400,
+          'The therapist has invalid working hours for this date.'
+        );
+      }
+
+      const openingMinutes =
+        Number(openingTime.slice(0, 2)) * 60 +
+        Number(openingTime.slice(3, 5));
+
+      const closingMinutes =
+        Number(closingTime.slice(0, 2)) * 60 +
+        Number(closingTime.slice(3, 5));
+
+      if (
+        appointmentStart < openingMinutes ||
+        appointmentEnd > closingMinutes
+      ) {
+        throw bookingError(
+          400,
+          `The appointment must fit within working hours (${openingTime} to ${closingTime}).`
+        );
+      }
+
+      const allowedDurations =
+        lockedAvailability.durations?.length
+          ? lockedAvailability.durations.map(Number)
+          : [30, 45, 60, 90];
+
+      if (!allowedDurations.includes(sessionDuration)) {
+        throw bookingError(
+          400,
+          `This duration is not available. Choose: ${allowedDurations.join(', ')} minutes.`
+        );
+      }
+
+      const bufferMinutes = Math.max(
+        0,
+        Number(lockedAvailability.bufferMinutes) || 0
+      );
+
+      // Check individual blocked periods on this local date.
+      const blockedSlot = (
+        lockedAvailability.blockedSlots || []
+      ).find(slot => {
+        if (
+          getAvailabilityDateKey(slot.date) !== localDate
+        ) {
+          return false;
+        }
+
+        const blockedStart =
+          Number(slot.start.slice(0, 2)) * 60 +
+          Number(slot.start.slice(3, 5));
+
+        const blockedEnd =
+          Number(slot.end.slice(0, 2)) * 60 +
+          Number(slot.end.slice(3, 5));
+
+        return (
+          appointmentStart < blockedEnd &&
+          appointmentEnd > blockedStart
+        );
       });
-    }
 
-    const openingTime = workingHours.start;
-    const closingTime = workingHours.end;
+      if (blockedSlot) {
+        throw bookingError(
+          409,
+          'This appointment overlaps a blocked time slot. Please choose another time.'
+        );
+      }
 
-    if (!openingTime || !closingTime || openingTime >= closingTime) {
-      return res.status(400).json({
-        message: 'The therapist has invalid working hours for this date. Please contact the therapist.'
+      const candidateStart =
+        start.getTime();
+
+      const candidateEnd =
+        candidateStart + sessionDuration * 60000;
+
+      // Include enough earlier sessions to account for the
+      // maximum supported session duration and buffer.
+      const searchStart = new Date(
+        candidateStart - (240 + bufferMinutes) * 60000
+      );
+
+      const searchEnd = new Date(
+        candidateEnd + bufferMinutes * 60000
+      );
+
+      const existingSessions = await Session.find({
+        therapist_id: therapistId,
+        status: { $ne: 'cancelled' },
+        startsAt: {
+          $gte: searchStart,
+          $lt: searchEnd
+        }
+      }).session(transaction);
+
+      const clash = existingSessions.some(session => {
+        const existingStart =
+          new Date(session.startsAt).getTime();
+
+        const existingDuration =
+          Number(session.duration) || 60;
+
+        const existingEnd =
+          existingStart + existingDuration * 60000;
+
+        // The buffer is enforced between appointments.
+        return (
+          candidateStart - bufferMinutes * 60000 < existingEnd &&
+          candidateEnd + bufferMinutes * 60000 > existingStart
+        );
       });
-    }
 
-    const openingMinutes =
-      Number(openingTime.slice(0, 2)) * 60 +
-      Number(openingTime.slice(3, 5));
+      if (clash) {
+        throw bookingError(
+          409,
+          'This appointment time is already booked or conflicts with the required buffer time. Please choose another slot.'
+        );
+      }
 
-    const closingMinutes =
-      Number(closingTime.slice(0, 2)) * 60 +
-      Number(closingTime.slice(3, 5));
+      const createdSessions = await Session.create(
+        [{
+          therapist_id: therapistId,
+          client_id,
+          startsAt: start,
+          duration: sessionDuration,
+          type,
+          status: 'booked',
+          timezone: bookingTimezone
+        }],
+        {
+          session: transaction
+        }
+      );
 
-    if (
-      appointmentStart < openingMinutes ||
-      appointmentStart >= closingMinutes
-    ) {
-      return res.status(400).json({
-        message: `The therapist is not available at this time. Working hours are ${openingTime} to ${closingTime}.`
-      });
-    }
-
-    if (appointmentEnd > closingMinutes) {
-      return res.status(400).json({
-        message: `This appointment finishes after the therapist's working hours. Working hours end at ${closingTime}. Please choose an earlier time or shorter duration.`
-      });
-    }
-
-    const allowedDurations = availability.durations?.length
-      ? availability.durations.map(Number)
-      : [30, 45, 60];
-
-    if (!allowedDurations.includes(sessionDuration)) {
-      return res.status(400).json({
-        message: `This duration is not available. Choose one of these durations: ${allowedDurations.join(', ')} minutes.`
-      });
-    }
-
-    const bufferMinutes = Math.max(
-      0,
-      Number(availability.bufferMinutes) || 0
-    );
-
-    const end = new Date(
-      start.getTime() + sessionDuration * 60000
-    );
-
-    const searchEnd = new Date(
-      end.getTime() + bufferMinutes * 60000
-    );
-
-    const existingSessions = await Session.find({
-      therapist_id: therapistId,
-      status: { $ne: 'cancelled' },
-      startsAt: { $lt: searchEnd }
+      bookedSession = createdSessions[0];
     });
 
-    const clash = existingSessions.find(session => {
-      const existingStart = new Date(session.startsAt);
-      const existingDuration = Number(session.duration) || 60;
-
-      const existingEnd = new Date(
-        existingStart.getTime() + existingDuration * 60000
-      );
-
-      const candidateStartWithBuffer = new Date(
-        start.getTime() - bufferMinutes * 60000
-      );
-
-      const existingEndWithBuffer = new Date(
-        existingEnd.getTime() + bufferMinutes * 60000
-      );
-
-      return (
-        existingStart < searchEnd &&
-        existingEndWithBuffer > start &&
-        existingStart < end ||
-        (
-          existingStart < end &&
-          existingEnd > candidateStartWithBuffer
-        )
-      );
-    });
-
-    if (clash) {
-      return res.status(409).json({
-        message: 'This appointment time is already booked or conflicts with the required buffer time. Please choose another slot.'
-      });
-    }
-
-    const session = await Session.create({
-      therapist_id: therapistId,
-      client_id,
-      startsAt: start,
-      duration: sessionDuration,
-      type,
-      status: 'booked',
-      timezone: TIME_ZONE
-    });
-
-    // Send confirmation email after a successful booking.
-    if (client.email) {
+    // The transaction has committed successfully here.
+    // Send notifications outside the transaction so retries
+    // cannot accidentally send duplicate confirmation emails.
+    if (client.email && bookedSession) {
       const formattedDate = new Intl.DateTimeFormat('en-IN', {
-        timeZone: TIME_ZONE,
+        timeZone: bookingTimezone,
         dateStyle: 'long'
       }).format(start);
 
       const formattedTime = new Intl.DateTimeFormat('en-IN', {
-        timeZone: TIME_ZONE,
+        timeZone: bookingTimezone,
         hour: '2-digit',
         minute: '2-digit',
         hour12: true
@@ -605,6 +736,7 @@ Date: ${formattedDate}
 Time: ${formattedTime}
 Duration: ${sessionDuration} minutes
 Session Type: ${type}
+Timezone: ${bookingTimezone}
 
 Please contact your therapist if you need to make any changes.
 
@@ -619,18 +751,32 @@ Team Unfazed`
       }
     }
 
-    res.status(201).json({
+    return res.status(201).json({
       message: 'Appointment booked successfully.',
-      session
+      session: bookedSession
     });
+
   } catch (error) {
     console.error('Booking error:', error);
 
-    res.status(500).json({
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message
+      });
+    }
+
+    return res.status(500).json({
       message: 'Could not book appointment. Please try again.'
     });
+
+  } finally {
+    if (transaction) {
+      await transaction.endSession();
+    }
   }
 };
+
+
 
 // ==========================================
 // AVAILABILITY
@@ -641,13 +787,16 @@ export const saveAvailability = async (req, res) => {
     const {
       weekly,
       overrides,
+      blockedSlots,
+      timezone,
       bufferMinutes = 0,
       durations
-    } = req.body;
+    } = req.body || {};
 
     if (
       !Array.isArray(weekly) ||
       !Array.isArray(overrides) ||
+      (blockedSlots !== undefined && !Array.isArray(blockedSlots)) ||
       !Array.isArray(durations)
     ) {
       return res.status(400).json({
@@ -658,6 +807,50 @@ export const saveAvailability = async (req, res) => {
     const isValidTime = value =>
       typeof value === 'string' &&
       /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+
+    const isValidDate = value => {
+      if (
+        typeof value !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(value)
+      ) {
+        return false;
+      }
+
+      const parsed = new Date(`${value}T00:00:00.000Z`);
+
+      return (
+        !Number.isNaN(parsed.getTime()) &&
+        parsed.toISOString().slice(0, 10) === value
+      );
+    };
+
+    const existingAvailability = await Availability.findOne({
+      therapist_id: req.therapist._id
+    });
+
+    const selectedTimezone =
+      timezone ||
+      existingAvailability?.timezone ||
+      'Asia/Kolkata';
+
+    if (
+      typeof selectedTimezone !== 'string' ||
+      !selectedTimezone.trim()
+    ) {
+      return res.status(400).json({
+        message: 'Please provide a valid timezone.'
+      });
+    }
+
+    try {
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: selectedTimezone
+      });
+    } catch {
+      return res.status(400).json({
+        message: 'Invalid timezone. Please use a valid IANA timezone.'
+      });
+    }
 
     const usedDays = new Set();
 
@@ -692,21 +885,7 @@ export const saveAvailability = async (req, res) => {
     const usedDates = new Set();
 
     for (const item of overrides) {
-      if (
-        typeof item?.date !== 'string' ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(item.date)
-      ) {
-        return res.status(400).json({
-          message: 'Please enter a valid special date.'
-        });
-      }
-
-      const parsedDate = new Date(`${item.date}T00:00:00.000Z`);
-
-      if (
-        Number.isNaN(parsedDate.getTime()) ||
-        parsedDate.toISOString().slice(0, 10) !== item.date
-      ) {
+      if (!isValidDate(item?.date)) {
         return res.status(400).json({
           message: 'Please enter a valid special date.'
         });
@@ -738,6 +917,43 @@ export const saveAvailability = async (req, res) => {
           message: 'Please enter valid working hours for the special date.'
         });
       }
+    }
+
+    // Keep existing blocked slots if the frontend does not send them.
+    const rawSlots =
+      blockedSlots === undefined
+        ? (existingAvailability?.blockedSlots || []).map(item => ({
+            date: item.date instanceof Date
+              ? item.date.toISOString().slice(0, 10)
+              : new Date(item.date).toISOString().slice(0, 10),
+            start: item.start,
+            end: item.end
+          }))
+        : blockedSlots;
+
+    const usedBlockedSlots = new Set();
+
+    for (const item of rawSlots) {
+      if (
+        !isValidDate(item?.date) ||
+        !isValidTime(item?.start) ||
+        !isValidTime(item?.end) ||
+        item.start >= item.end
+      ) {
+        return res.status(400).json({
+          message: 'Please enter valid dates and times for blocked slots.'
+        });
+      }
+
+      const slotKey = `${item.date}|${item.start}|${item.end}`;
+
+      if (usedBlockedSlots.has(slotKey)) {
+        return res.status(400).json({
+          message: 'Duplicate blocked time slots are not allowed.'
+        });
+      }
+
+      usedBlockedSlots.add(slotKey);
     }
 
     const buffer = Number(bufferMinutes);
@@ -778,23 +994,39 @@ export const saveAvailability = async (req, res) => {
     }
 
     const savedAvailability = await Availability.findOneAndUpdate(
-      { therapist_id: req.therapist._id },
+      {
+        therapist_id: req.therapist._id
+      },
       {
         $set: {
           therapist_id: req.therapist._id,
+
           weekly: weekly.map(item => ({
             day: Number(item.day),
             start: item.start,
             end: item.end
           })),
+
           overrides: overrides.map(item => ({
             date: new Date(`${item.date}T00:00:00.000Z`),
             start: item.blocked ? '' : item.start,
             end: item.blocked ? '' : item.end,
             blocked: item.blocked
           })),
+
+          blockedSlots: rawSlots.map(item => ({
+            date: new Date(`${item.date}T00:00:00.000Z`),
+            start: item.start,
+            end: item.end
+          })),
+
+          timezone: selectedTimezone.trim(),
           bufferMinutes: buffer,
           durations: validDurations
+        },
+
+        $inc: {
+          revision: 1
         }
       },
       {
@@ -816,16 +1048,27 @@ export const saveAvailability = async (req, res) => {
 };
 
 export const getAvailability = async (req, res) => {
-  const a = await Availability.findOne({
-    therapist_id: req.therapist._id
-  });
+  try {
+    const availability = await Availability.findOne({
+      therapist_id: req.therapist._id
+    });
 
-  res.json(a || {
-    weekly: [],
-    overrides: [],
-    bufferMinutes: 0,
-    durations: [30, 45, 60]
-  });
+    res.json(availability || {
+      weekly: [],
+      overrides: [],
+      blockedSlots: [],
+      timezone: 'Asia/Kolkata',
+      bufferMinutes: 0,
+      durations: [30, 45, 60, 90],
+      revision: 0
+    });
+  } catch (error) {
+    console.error('Get availability error:', error);
+
+    res.status(500).json({
+      message: 'Could not load availability.'
+    });
+  }
 };
 
 // ==========================================
@@ -875,10 +1118,8 @@ export const createPayment = async (req, res) => {
       });
     }
 
-    // Unfazed platform fee: 5%
     const platformFee = Number((sessionAmount * 0.05).toFixed(2));
 
-    // Total amount payable by the client
     const totalAmount = Number(
       (sessionAmount + platformFee).toFixed(2)
     );
@@ -913,7 +1154,6 @@ export const createPayment = async (req, res) => {
   }
 };
 
-// List all therapist payments
 export const listPayments = async (req, res) => {
   res.json(
     await Payment.find({
@@ -922,7 +1162,6 @@ export const listPayments = async (req, res) => {
   );
 };
 
-// Mark a pending payment as paid
 export const markPaymentPaid = async (req, res) => {
   try {
     const payment = await Payment.findOneAndUpdate(
@@ -1119,7 +1358,6 @@ export const analytics = async (req, res) => {
   });
 };
 
-
 // ==========================================
 // SUBSCRIPTION PLANS
 // ==========================================
@@ -1133,6 +1371,7 @@ export const getSubscriptionPlans = async (req, res) => {
     res.json(plans);
   } catch (error) {
     console.error('Get subscription plans error:', error);
+
     res.status(500).json({
       message: 'Could not load subscription plans.'
     });
@@ -1148,6 +1387,7 @@ export const getCurrentSubscription = async (req, res) => {
     res.json(subscription);
   } catch (error) {
     console.error('Get current subscription error:', error);
+
     res.status(error.status || 500).json({
       message: error.message || 'Could not load subscription details.'
     });

@@ -14,6 +14,9 @@ import errorHandler from './middleware/errorHandler.js';
 
 const app = express();
 
+// Trust the Render reverse proxy for client IP detection.
+app.set('trust proxy', 1);
+
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 
 const frontendDist = path.resolve(
@@ -35,8 +38,11 @@ const allowedOrigins = isProduction
   ? clientOrigins
   : [
       'http://localhost:5173',
+      'http://localhost:5174',
       'http://127.0.0.1:5173',
-      'http://172.16.24.116:5173',
+      'http://127.0.0.1:5174',
+      'http://10.152.0.199:5173',
+      'http://10.152.0.199:5174',
       ...clientOrigins
     ];
 
