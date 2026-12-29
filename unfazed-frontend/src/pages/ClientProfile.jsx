@@ -3,11 +3,6 @@ import { useEffect, useState } from 'react';
 import api from '../api/axiosInstance';
 import './ClientProfile.css';
 
-const getId = value => {
-  if (!value) return '';
-  return typeof value === 'object' ? value._id : value;
-};
-
 const formatDate = value => {
   if (!value) return 'Not available';
 
@@ -43,6 +38,7 @@ export default function ClientProfile({
   onEdit,
   onToggleStatus
 }) {
+  const [profileClient, setProfileClient] = useState(client);
   const [sessions, setSessions] = useState([]);
   const [payments, setPayments] = useState([]);
   const [notes, setNotes] = useState([]);
@@ -57,66 +53,24 @@ export default function ClientProfile({
         setLoading(true);
         setError('');
 
-        const results = await Promise.allSettled([
-          api.get('/sessions'),
-          api.get('/payments'),
-          api.get('/notes')
-        ]);
+        const response = await api.get(
+          `/clients/${client._id}/profile`
+        );
 
         if (!active) return;
 
-        const [sessionResult, paymentResult, noteResult] = results;
+        const data = response.data || {};
 
-        if (sessionResult.status === 'fulfilled') {
-          const allSessions = Array.isArray(sessionResult.value.data)
-            ? sessionResult.value.data
-            : [];
-
-          setSessions(
-            allSessions.filter(
-              item => getId(item.client_id) === client._id
-            )
-          );
-        } else {
-          setSessions([]);
-        }
-
-        if (paymentResult.status === 'fulfilled') {
-          const allPayments = Array.isArray(paymentResult.value.data)
-            ? paymentResult.value.data
-            : [];
-
-          setPayments(
-            allPayments.filter(
-              item => getId(item.client_id) === client._id
-            )
-          );
-        } else {
-          setPayments([]);
-        }
-
-        if (noteResult.status === 'fulfilled') {
-          const allNotes = Array.isArray(noteResult.value.data)
-            ? noteResult.value.data
-            : [];
-
-          setNotes(
-            allNotes.filter(
-              item => getId(item.client_id) === client._id
-            )
-          );
-        } else {
-          setNotes([]);
-        }
-
-        if (results.some(result => result.status === 'rejected')) {
-          setError(
-            'Some profile information could not be loaded. Please refresh and try again.'
-          );
-        }
-      } catch {
+        setProfileClient(data.client || client);
+        setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+        setPayments(Array.isArray(data.payments) ? data.payments : []);
+        setNotes(Array.isArray(data.notes) ? data.notes : []);
+      } catch (err) {
         if (active) {
-          setError('Could not load client information.');
+          setError(
+            err.response?.data?.message ||
+            'Could not load client information.'
+          );
         }
       } finally {
         if (active) setLoading(false);
@@ -157,19 +111,19 @@ export default function ClientProfile({
 
             <div className="profile-name-row">
               <span className="profile-avatar">
-                {client.name?.charAt(0)?.toUpperCase() || 'C'}
+                {profileClient.name?.charAt(0)?.toUpperCase() || 'C'}
               </span>
 
               <div>
-                <h2>{client.name}</h2>
+                <h2>{profileClient.name}</h2>
                 <span
                   className={`client-status ${
-                    (client.status || 'active') === 'active'
+                    (profileClient.status || 'active') === 'active'
                       ? 'is-active'
                       : 'is-inactive'
                   }`}
                 >
-                  {client.status || 'active'}
+                  {profileClient.status || 'active'}
                 </span>
               </div>
             </div>
@@ -191,7 +145,7 @@ export default function ClientProfile({
             className="btn outline"
             onClick={() => onToggleStatus(client)}
           >
-            Mark as {client.status === 'inactive' ? 'active' : 'inactive'}
+            Mark as {profileClient.status === 'inactive' ? 'active' : 'inactive'}
           </button>
 
           <button
@@ -220,22 +174,22 @@ export default function ClientProfile({
               <div className="profile-info-grid">
                 <div>
                   <small>EMAIL ADDRESS</small>
-                  <strong>{client.email || 'Not provided'}</strong>
+                  <strong>{profileClient.email || 'Not provided'}</strong>
                 </div>
 
                 <div>
                   <small>PHONE NUMBER</small>
-                  <strong>{client.phone || 'Not provided'}</strong>
+                  <strong>{profileClient.phone || 'Not provided'}</strong>
                 </div>
 
                 <div>
                   <small>CLIENT SINCE</small>
-                  <strong>{formatDate(client.createdAt)}</strong>
+                  <strong>{formatDate(profileClient.createdAt)}</strong>
                 </div>
 
                 <div>
                   <small>CLIENT STATUS</small>
-                  <strong>{client.status || 'active'}</strong>
+                  <strong>{profileClient.status || 'active'}</strong>
                 </div>
               </div>
 
@@ -243,8 +197,8 @@ export default function ClientProfile({
                 <small>TAGS</small>
 
                 <div className="client-tags">
-                  {client.tags?.length
-                    ? client.tags.map((tag, index) => (
+                  {profileClient.tags?.length
+                    ? profileClient.tags.map((tag, index) => (
                         <span key={`${tag}-${index}`}>{tag}</span>
                       ))
                     : <span>No tags added</span>}
@@ -404,10 +358,10 @@ export default function ClientProfile({
                 <h3>Intake information</h3>
               </div>
 
-              {client.intake &&
-              Object.keys(client.intake).length > 0 ? (
+              {profileClient.intake &&
+              Object.keys(profileClient.intake).length > 0 ? (
                 <div className="profile-info-grid">
-                  {Object.entries(client.intake).map(([key, value]) => (
+                  {Object.entries(profileClient.intake).map(([key, value]) => (
                     <div key={key}>
                       <small>
                         {key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').toUpperCase()}
@@ -429,10 +383,57 @@ export default function ClientProfile({
               <div className="profile-consent">
                 <span>Digital consent</span>
                 <strong>
-                  {client.consent?.accepted
-                    ? `Accepted on ${formatDateTime(client.consent.at)}`
+                  {profileClient.consent?.accepted
+                    ? `Accepted on ${formatDateTime(profileClient.consent.at)}`
                     : 'Not accepted'}
                 </strong>
+              </div>
+
+              <div className="profile-consent-history">
+                <h4>Consent audit history</h4>
+
+                {profileClient.consentHistory?.length ? (
+                  <div className="profile-record-list">
+                    {profileClient.consentHistory
+                      .slice()
+                      .sort((a, b) =>
+                        new Date(b.acceptedAt) - new Date(a.acceptedAt)
+                      )
+                      .map((record, index) => (
+                        <article
+                          className="profile-consent-record"
+                          key={record._id || `${record.acceptedAt}-${index}`}
+                        >
+                          <div>
+                            <strong>
+                              {record.accepted
+                                ? 'Consent accepted'
+                                : 'Consent not accepted'}
+                            </strong>
+                            <small>
+                              Recorded: {formatDateTime(record.acceptedAt)}
+                            </small>
+                            <small>
+                              Version: {record.version || 'Not specified'}
+                              {' · '}
+                              Source: {record.source || 'Not specified'}
+                            </small>
+                          </div>
+
+                          {record.consentText && (
+                            <details>
+                              <summary>View recorded consent wording</summary>
+                              <p>{record.consentText}</p>
+                            </details>
+                          )}
+                        </article>
+                      ))}
+                  </div>
+                ) : (
+                  <p className="profile-empty">
+                    No consent audit records are available.
+                  </p>
+                )}
               </div>
             </section>
           </>

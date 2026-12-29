@@ -20,6 +20,17 @@ export default function Clients() {
   const [selectedClient, setSelectedClient] = useState(null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
+  const [tagFilter, setTagFilter] = useState('all');
+  const [sortBy, setSortBy] = useState(() => {
+    const savedSort = localStorage.getItem('unfazed_clients_sort_preference');
+    const validOptions = ['recent', 'name-asc', 'name-desc', 'last-session'];
+
+    return validOptions.includes(savedSort) ? savedSort : 'recent';
+  });
+
+  useEffect(() => {
+    localStorage.setItem('unfazed_clients_sort_preference', sortBy);
+  }, [sortBy]);
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -53,8 +64,14 @@ export default function Clients() {
     loadClients();
   }, []);
 
+  const availableTags = useMemo(() => {
+    return [...new Set(
+      clients.flatMap(client => client.tags || []).filter(Boolean)
+    )].sort((a, b) => a.localeCompare(b));
+  }, [clients]);
+
   const filteredClients = useMemo(() => {
-    return clients.filter(client => {
+    const result = clients.filter(client => {
       const searchText = search.trim().toLowerCase();
 
       const matchesSearch =
@@ -67,9 +84,36 @@ export default function Clients() {
         filter === 'all' ||
         (client.status || 'active') === filter;
 
-      return matchesSearch && matchesStatus;
+      const matchesTag =
+        tagFilter === 'all' ||
+        client.tags?.includes(tagFilter);
+
+      return matchesSearch && matchesStatus && matchesTag;
     });
-  }, [clients, search, filter]);
+
+    return result.sort((a, b) => {
+      if (sortBy === 'name-asc') {
+        return (a.name || '').localeCompare(b.name || '');
+      }
+
+      if (sortBy === 'name-desc') {
+        return (b.name || '').localeCompare(a.name || '');
+      }
+
+      if (sortBy === 'last-session') {
+        const aDate = a.lastSessionAt
+          ? new Date(a.lastSessionAt).getTime()
+          : 0;
+        const bDate = b.lastSessionAt
+          ? new Date(b.lastSessionAt).getTime()
+          : 0;
+        return bDate - aDate;
+      }
+
+      return new Date(b.createdAt || 0) -
+        new Date(a.createdAt || 0);
+    });
+  }, [clients, search, filter, tagFilter, sortBy]);
 
   const activeCount = clients.filter(
     client => (client.status || 'active') === 'active'
@@ -501,6 +545,30 @@ export default function Clients() {
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
             </select>
+
+            <select
+              className="client-filter"
+              value={tagFilter}
+              onChange={event => setTagFilter(event.target.value)}
+              aria-label="Filter clients by tag"
+            >
+              <option value="all">All tags</option>
+              {availableTags.map(tag => (
+                <option key={tag} value={tag}>{tag}</option>
+              ))}
+            </select>
+
+            <select
+              className="client-filter"
+              value={sortBy}
+              onChange={event => setSortBy(event.target.value)}
+              aria-label="Sort clients"
+            >
+              <option value="recent">Recently added</option>
+              <option value="name-asc">Name: A to Z</option>
+              <option value="name-desc">Name: Z to A</option>
+              <option value="last-session">Latest session</option>
+            </select>
           </div>
 
           {loading ? (
@@ -538,6 +606,7 @@ export default function Clients() {
                   <tr>
                     <th>CLIENT</th>
                     <th>CONTACT</th>
+                    <th>LAST SESSION</th>
                     <th>TAGS</th>
                     <th>STATUS</th>
                     <th>INTAKE</th>
@@ -577,6 +646,17 @@ export default function Clients() {
                         <small className="client-phone">
                           {client.phone || 'No phone number'}
                         </small>
+                      </td>
+
+                      <td>
+                        <span className="client-last-session">
+                          {client.lastSessionAt
+                            ? new Date(client.lastSessionAt).toLocaleDateString(
+                                'en-IN',
+                                { day: 'numeric', month: 'short', year: 'numeric' }
+                              )
+                            : 'No sessions yet'}
+                        </span>
                       </td>
 
                       <td>

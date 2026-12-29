@@ -91,11 +91,106 @@ function getAvailabilityDateKey(value) {
 // ==========================================
 
 export const listClients = async (req, res) => {
-  res.json(
-    await Client.find({
-      therapist_id: req.therapist._id
-    }).sort({ createdAt: -1 })
-  );
+  try {
+    const therapistId = req.therapist._id;
+
+    const [clients, lastSessions] = await Promise.all([
+      Client.find({ therapist_id: therapistId })
+        .sort({ createdAt: -1 })
+        .lean(),
+
+      Session.aggregate([
+        {
+          $match: {
+            therapist_id: new mongoose.Types.ObjectId(
+              therapistId.toString()
+            ),
+            status: { $ne: 'cancelled' },
+            startsAt: { $lte: new Date() }
+          }
+        },
+        {
+          $group: {
+            _id: '$client_id',
+            lastSessionAt: { $max: '$startsAt' }
+          }
+        }
+      ])
+    ]);
+
+    const lastSessionByClient = new Map(
+      lastSessions.map(item => [
+        item._id?.toString(),
+        item.lastSessionAt
+      ])
+    );
+
+    res.json(
+      clients.map(client => ({
+        ...client,
+        lastSessionAt:
+          lastSessionByClient.get(client._id.toString()) || null
+      }))
+    );
+  } catch (error) {
+    console.error('List clients error:', error);
+    res.status(500).json({
+      message: 'Could not load clients.'
+    });
+  }
+};
+
+export const getClientProfile = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        message: 'Invalid client ID.'
+      });
+    }
+
+    const therapistId = req.therapist._id;
+    const clientId = req.params.id;
+
+    const client = await Client.findOne({
+      _id: clientId,
+      therapist_id: therapistId
+    }).lean();
+
+    if (!client) {
+      return res.status(404).json({
+        message: 'Client not found.'
+      });
+    }
+
+    const [sessions, payments, notes] = await Promise.all([
+      Session.find({
+        therapist_id: therapistId,
+        client_id: clientId
+      }).sort({ startsAt: -1 }).lean(),
+
+      Payment.find({
+        therapist_id: therapistId,
+        client_id: clientId
+      }).sort({ createdAt: -1 }).lean(),
+
+      SessionNote.find({
+        therapist_id: therapistId,
+        client_id: clientId
+      }).sort({ createdAt: -1 }).lean()
+    ]);
+
+    res.json({
+      client,
+      sessions,
+      payments,
+      notes
+    });
+  } catch (error) {
+    console.error('Get client profile error:', error);
+    res.status(500).json({
+      message: 'Could not load client profile.'
+    });
+  }
 };
 
 export const createClient = async (req, res) => {
@@ -334,6 +429,16 @@ export const submitPublicIntake = async (req, res) => {
           },
           intakeSubmittedAt: submittedAt
         },
+        $push: {
+          consentHistory: {
+            accepted: true,
+            acceptedAt: submittedAt,
+            version: '1.0',
+            consentText:
+              'I confirm that the information I have provided is accurate to the best of my knowledge. I understand that this information will be shared with my therapist for the purpose of providing and managing my therapy services. I consent to its collection and use for these purposes.',
+            source: 'public-intake'
+          }
+        },
         $unset: {
           intakeTokenHash: 1,
           intakeTokenExpiresAt: 1
@@ -507,6 +612,28 @@ export const bookSession = async (req, res) => {
         throw bookingError(
           409,
           'Availability changed while booking. Please try again.'
+        );
+      }
+
+      // Require intake and consent before a client's first
+      // non-cancelled appointment. The availability lock above
+      // serializes this check with other bookings for this therapist.
+      const previousClientSession = await Session.findOne({
+        therapist_id: therapistId,
+        client_id,
+        status: { $ne: 'cancelled' }
+      }).session(transaction);
+
+      if (
+        !previousClientSession &&
+        (
+          !client.intakeSubmittedAt ||
+          client.consent?.accepted !== true
+        )
+      ) {
+        throw bookingError(
+          409,
+          'Please complete the client intake form and digital consent before booking their first session.'
         );
       }
 

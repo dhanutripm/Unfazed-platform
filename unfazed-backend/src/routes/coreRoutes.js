@@ -25,6 +25,7 @@ r.get('/subscription/current', protect, c.getCurrentSubscription);
 // ==========================================
 
 r.get('/clients', protect, c.listClients);
+r.get('/clients/:id/profile', protect, c.getClientProfile);
 r.post('/clients', protect, c.createClient);
 r.patch('/clients/:id', protect, c.updateClient);
 

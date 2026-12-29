@@ -1,6 +1,36 @@
 
 import mongoose from 'mongoose';
 
+const consentHistorySchema = new mongoose.Schema(
+  {
+    accepted: {
+      type: Boolean,
+      required: true
+    },
+    acceptedAt: {
+      type: Date,
+      required: true
+    },
+    version: {
+      type: String,
+      required: true,
+      default: '1.0'
+    },
+    consentText: {
+      type: String,
+      required: true
+    },
+    source: {
+      type: String,
+      default: 'public-intake'
+    }
+  },
+  {
+    _id: true,
+    timestamps: false
+  }
+);
+
 const schema = new mongoose.Schema(
   {
     name: {
@@ -77,6 +107,11 @@ const schema = new mongoose.Schema(
         type: Date,
         default: null
       }
+    },
+
+    consentHistory: {
+      type: [consentHistorySchema],
+      default: []
     }
   },
   {

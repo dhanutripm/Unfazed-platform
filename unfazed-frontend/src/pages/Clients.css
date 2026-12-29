@@ -519,3 +519,26 @@
     width: 100%;
   }
 }
+
+
+/* Module 3: client directory enhancements */
+.client-table {
+  min-width: 900px;
+}
+
+.client-last-session {
+  color: #526052;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+@media (max-width: 850px) {
+  .client-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .client-filter {
+    flex: 1;
+    min-width: 120px;
+  }
+}
