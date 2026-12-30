@@ -7,7 +7,9 @@ import {
   updateProfile,
   publicProfile,
   publicAvailability,
-  publicBookSession
+  publicIntakeRegistration,
+  createPublicSessionPaymentOrder,
+  verifyPublicSessionPayment
 } from '../controllers/therapistController.js';
 
 const r = Router();
@@ -24,7 +26,9 @@ const publicBookingLimiter = rateLimit({
 
 r.get('/public/:slug', publicProfile);
 r.get('/public/:slug/availability', publicAvailability);
-r.post('/public/:slug/book', publicBookingLimiter, publicBookSession);
+r.post('/public/:slug/intake-registration', publicBookingLimiter, publicIntakeRegistration);
+r.post('/public/:slug/checkout', publicBookingLimiter, createPublicSessionPaymentOrder);
+r.post('/public/:slug/checkout/verify', publicBookingLimiter, verifyPublicSessionPayment);
 
 r.put('/profile', protect, updateProfile);
 

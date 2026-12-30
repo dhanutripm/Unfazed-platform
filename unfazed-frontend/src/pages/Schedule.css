@@ -500,3 +500,49 @@
   height: 38px;
   padding: 5px 10px;
 }
+
+
+/* Package credits and appointment cancellation */
+
+.schedule-page .package-credit-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 7px;
+  color: #527a68;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.schedule-page .package-credit-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6b9b7e;
+}
+
+.schedule-page .session-cancel-button {
+  padding: 7px 12px;
+  border: 1px solid #d9a4a0;
+  border-radius: 7px;
+  background: transparent;
+  color: #a34e4a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.schedule-page .session-cancel-button:hover:not(:disabled) {
+  background: #fff0ee;
+}
+
+.schedule-page .session-cancel-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 768px) {
+  .schedule-page .session-cancel-button {
+    align-self: flex-start;
+  }
+}

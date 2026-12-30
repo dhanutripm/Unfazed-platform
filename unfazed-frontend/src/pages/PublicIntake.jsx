@@ -1,10 +1,16 @@
 import './PublicIntake.css';
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import api from '../api/axiosInstance';
 
 export default function PublicIntake() {
   const { token } = useParams();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const therapistSlug = searchParams.get('therapist') || '';
+  const canReturnToTherapist =
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(therapistSlug);
 
   const [clientName, setClientName] = useState('');
   const [loading, setLoading] = useState(true);
@@ -120,6 +126,16 @@ export default function PublicIntake() {
             Your therapist can now review the information
             before your session.
           </p>
+
+          {canReturnToTherapist && (
+            <button
+              type="button"
+              className="public-intake-submit"
+              onClick={() => navigate(`/t/${therapistSlug}`)}
+            >
+              Return to therapist profile and book a session
+            </button>
+          )}
         </div>
       </main>
     );

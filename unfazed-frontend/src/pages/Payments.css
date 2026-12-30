@@ -301,3 +301,63 @@
     max-width: none;
   }
 }
+
+.payment-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 768px) {
+  .payment-header-actions {
+    width: 100%;
+  }
+
+  .payment-header-actions button {
+    flex: 1;
+  }
+}
+
+/* Isolated development payment simulator */
+.demo-payment-card {
+  border: 1px dashed #c58e91;
+  background: #fffaf9;
+}
+
+.demo-payment-card h2 {
+  color: #754e54;
+}
+
+.demo-payment-warning {
+  margin: 14px 0;
+  padding: 11px 14px;
+  border-radius: 8px;
+  background: #fff0ed;
+  color: #a34e50;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.demo-payment-note {
+  margin: 14px 0;
+  color: #786c6d;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.demo-payment-row-label {
+  display: inline-block;
+  margin-top: 5px;
+  color: #a34e50;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.payment-action-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}

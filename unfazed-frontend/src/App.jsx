@@ -17,6 +17,7 @@ import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import PublicIntake from './pages/PublicIntake';
 import Payments from './pages/Payments';
+import Packages from './pages/Packages';
 import Subscription from './pages/Subscription';
 import Notes from './pages/Notes';
 import Chat from './pages/Chat';
@@ -149,31 +150,9 @@ export default function App() {
           <Route
             path="/dashboard/packages"
             element={
-              <Simple
-                title="Packages"
-                endpoint="/packages"
-                fields={[
-                  {
-                    key: 'name',
-                    label: 'Package name'
-                  },
-                  {
-                    key: 'sessions',
-                    label: 'Number of sessions',
-                    type: 'number'
-                  },
-                  {
-                    key: 'price',
-                    label: 'Price',
-                    type: 'number'
-                  },
-                  {
-                    key: 'validityDays',
-                    label: 'Validity days',
-                    type: 'number'
-                  }
-                ]}
-              />
+              <Guard>
+                <Packages />
+              </Guard>
             }
           />
 

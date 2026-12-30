@@ -1,8 +1,19 @@
 
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import mongoose from 'mongoose';
 import Therapist from '../models/Therapist.js';
 import Availability from '../models/Availability.js';
 import Session from '../models/Session.js';
 import Client from '../models/Client.js';
+import Payment from '../models/Payment.js';
+import {
+  isRazorpayConfigured,
+  getRazorpayKeyId,
+  createRazorpayOrder,
+  fetchRazorpayPayment,
+  verifyCheckoutSignature
+} from '../services/paymentService.js';
+import { fulfilPaidPayment } from '../services/paymentFulfilmentService.js';
 import { assertCanAddClient } from '../services/entitlementService.js';
 import { bookSession } from './coreController.js';
 import { makeSlug } from '../utils/slug.js';
@@ -332,6 +343,13 @@ export async function publicAvailability(req, res) {
     const sessions = await Session.find({
       therapist_id: therapist._id,
       status: { $ne: 'cancelled' },
+      $or: [
+        { status: { $ne: 'pending' } },
+        {
+          status: 'pending',
+          holdExpiresAt: { $gt: new Date() }
+        }
+      ],
       startsAt: {
         $gte: queryStart,
         $lt: queryEnd
@@ -365,11 +383,153 @@ export async function publicAvailability(req, res) {
   }
 }
 
-// Public appointment booking
-export async function publicBookSession(req, res) {
-  let createdClient = null;
+
+// Public client registration and secure intake-link generation.
+export async function publicIntakeRegistration(req, res) {
+  try {
+    const { name, email, phone = '' } = req.body || {};
+
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanEmail = typeof email === 'string'
+      ? email.trim().toLowerCase()
+      : '';
+    const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
+
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      return res.status(400).json({
+        message: 'Enter a name between 2 and 100 characters.'
+      });
+    }
+
+    if (
+      cleanEmail.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)
+    ) {
+      return res.status(400).json({
+        message: 'Enter a valid email address.'
+      });
+    }
+
+    if (cleanPhone && !/^\d{10}$/.test(cleanPhone)) {
+      return res.status(400).json({
+        message: 'Phone number must contain exactly 10 digits.'
+      });
+    }
+
+    const therapist = await Therapist.findOne({
+      slug: req.params.slug,
+      isPublished: true
+    }).select('_id');
+
+    if (!therapist) {
+      return res.status(404).json({
+        message: 'Therapist not found or profile is not published.'
+      });
+    }
+
+    let client = await Client.findOne({
+      therapist_id: therapist._id,
+      email: cleanEmail
+    });
+
+    if (client?.status === 'inactive') {
+      return res.status(409).json({
+        message: 'This email belongs to an inactive client. Please contact the therapist.'
+      });
+    }
+
+    if (!client) {
+      await assertCanAddClient(therapist._id);
+
+      try {
+        client = await Client.create({
+          therapist_id: therapist._id,
+          name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          status: 'active',
+          consent: {
+            accepted: false,
+            at: null
+          }
+        });
+      } catch (createError) {
+        // Handle two registration requests arriving for the same email.
+        if (createError.code !== 11000) throw createError;
+
+        client = await Client.findOne({
+          therapist_id: therapist._id,
+          email: cleanEmail
+        });
+
+        if (!client) throw createError;
+      }
+    } else {
+      client.name = cleanName;
+
+      if (cleanPhone) client.phone = cleanPhone;
+
+      await client.save();
+    }
+
+    if (client.status === 'inactive') {
+      return res.status(409).json({
+        message: 'This email belongs to an inactive client. Please contact the therapist.'
+      });
+    }
+
+    if (client.intakeSubmittedAt) {
+      return res.json({
+        message: 'Your intake form has already been completed.',
+        intakeComplete: true
+      });
+    }
+
+    const token = randomBytes(32).toString('hex');
+    const tokenHash = createHash('sha256')
+      .update(token)
+      .digest('hex');
+
+    const expiresAt = new Date(
+      Date.now() + 7 * 24 * 60 * 60 * 1000
+    );
+
+    client.intakeTokenHash = tokenHash;
+    client.intakeTokenExpiresAt = expiresAt;
+    await client.save();
+
+    return res.status(201).json({
+      message: 'Your secure intake link is ready.',
+      intakeComplete: false,
+      token,
+      expiresAt
+    });
+  } catch (error) {
+    console.error('Public intake registration error:', error);
+
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        message: error.message
+      });
+    }
+
+    return res.status(500).json({
+      message: 'Unable to start your intake form. Please try again.'
+    });
+  }
+}
+
+// Public appointment checkout: reserve a slot and create a Razorpay order.
+export async function createPublicSessionPaymentOrder(req, res) {
+  let payment = null;
 
   try {
+    if (!isRazorpayConfigured()) {
+      return res.status(503).json({
+        message: 'Online payments are not configured yet.'
+      });
+    }
+
     const {
       name,
       email,
@@ -379,17 +539,11 @@ export async function publicBookSession(req, res) {
       consent
     } = req.body || {};
 
-    const cleanName = typeof name === 'string'
-      ? name.trim()
-      : '';
-
+    const cleanName = typeof name === 'string' ? name.trim() : '';
     const cleanEmail = typeof email === 'string'
       ? email.trim().toLowerCase()
       : '';
-
-    const cleanPhone = typeof phone === 'string'
-      ? phone.trim()
-      : '';
+    const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
 
     if (cleanName.length < 2 || cleanName.length > 100) {
       return res.status(400).json({
@@ -414,7 +568,7 @@ export async function publicBookSession(req, res) {
 
     if (consent !== true) {
       return res.status(400).json({
-        message: 'Please accept the consent checkbox before booking.'
+        message: 'Please accept the booking terms before continuing.'
       });
     }
 
@@ -437,7 +591,7 @@ export async function publicBookSession(req, res) {
     const therapist = await Therapist.findOne({
       slug: req.params.slug,
       isPublished: true
-    }).select('_id');
+    }).select('_id sessionFee currency');
 
     if (!therapist) {
       return res.status(404).json({
@@ -445,37 +599,83 @@ export async function publicBookSession(req, res) {
       });
     }
 
-    let client = await Client.findOne({
+    const client = await Client.findOne({
       therapist_id: therapist._id,
-      email: cleanEmail
+      email: cleanEmail,
+      status: 'active'
     });
 
-    if (client && client.status === 'inactive') {
-      return res.status(409).json({
-        message: 'This email belongs to an inactive client. Please contact the therapist.'
-      });
-    }
-
-    // Create a new client only when one does not already exist.
     if (!client) {
-      await assertCanAddClient(therapist._id);
-
-      client = await Client.create({
-        therapist_id: therapist._id,
-        name: cleanName,
-        email: cleanEmail,
-        phone: cleanPhone,
-        status: 'active',
-        consent: {
-          accepted: true,
-          at: new Date()
-        }
+      return res.status(409).json({
+        code: 'INTAKE_REQUIRED',
+        message: 'Please complete your client intake before booking.'
       });
-
-      createdClient = client;
     }
 
-    // Reuse the existing transactional booking and all its validation.
+    if (!client.intakeSubmittedAt || client.consent?.accepted !== true) {
+      return res.status(409).json({
+        code: 'INTAKE_REQUIRED',
+        message: 'Please complete your client intake and digital consent before booking.'
+      });
+    }
+
+    const sessionAmount = Number(therapist.sessionFee);
+    const currency = String(therapist.currency || 'INR').toUpperCase();
+
+    if (
+      !Number.isFinite(sessionAmount) ||
+      sessionAmount <= 0 ||
+      !/^[A-Z]{3}$/.test(currency)
+    ) {
+      return res.status(400).json({
+        message: 'The therapist has not configured a valid session price.'
+      });
+    }
+
+    const platformFee = Number((sessionAmount * 0.05).toFixed(2));
+    const totalAmount = Number((sessionAmount + platformFee).toFixed(2));
+
+    const publicToken = randomBytes(32).toString('hex');
+    const publicTokenHash = createHash('sha256')
+      .update(publicToken)
+      .digest('hex');
+
+    const holdExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    payment = await Payment.create({
+      therapist_id: therapist._id,
+      client_id: client._id,
+      purpose: 'session',
+      gateway: 'razorpay',
+      amount: totalAmount,
+      platform_fee: platformFee,
+      net_amount: sessionAmount,
+      currency,
+      status: 'pending',
+      metadata: {
+        paymentMethod: 'razorpay',
+        publicCheckoutTokenHash: publicTokenHash,
+        holdExpiresAt
+      }
+    });
+
+    const order = await createRazorpayOrder({
+      amount: totalAmount,
+      currency,
+      receipt: `unfazed_${payment._id}`,
+      notes: {
+        paymentId: String(payment._id),
+        therapistId: String(therapist._id),
+        clientId: String(client._id),
+        purpose: 'session'
+      }
+    });
+
+    payment.gateway_order_id = order.id;
+    await payment.save();
+
+    // Reuse the existing transactional booking validation.
+    // The browser cannot receive the order until the slot is reserved.
     let bookingStatus = 200;
     let bookingResponse = null;
 
@@ -484,7 +684,6 @@ export async function publicBookSession(req, res) {
         bookingStatus = code;
         return this;
       },
-
       json(payload) {
         bookingResponse = payload;
         return this;
@@ -501,59 +700,263 @@ export async function publicBookSession(req, res) {
           type: 'Individual therapy'
         }
       },
-      bookingRes
+      bookingRes,
+      {
+        sessionStatus: 'pending',
+        paymentId: payment._id,
+        holdExpiresAt
+      }
     );
 
-    // If booking failed, remove the newly created client.
     if (bookingStatus >= 400) {
-      if (createdClient) {
-        await Client.deleteOne({
-          _id: createdClient._id
-        });
-      }
+      payment.status = 'expired';
+      await payment.save();
 
       return res.status(bookingStatus).json(bookingResponse);
     }
 
-    // Update an existing client's details only after successful booking.
-    if (!createdClient) {
-      client.name = cleanName;
+    // Update client details only after the reservation succeeds.
+    client.name = cleanName;
+    if (cleanPhone) client.phone = cleanPhone;
 
-      if (cleanPhone) {
-        client.phone = cleanPhone;
+    await client.save().catch(error => {
+      console.error('Public checkout client update failed:', error);
+    });
+
+    return res.status(201).json({
+      message: 'Appointment temporarily reserved. Complete payment to confirm.',
+      paymentId: payment._id,
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      keyId: getRazorpayKeyId(),
+      publicToken,
+      holdExpiresAt,
+      breakdown: {
+        sessionAmount,
+        platformFee,
+        totalAmount
+      }
+    });
+  } catch (error) {
+    console.error('Public session checkout error:', error);
+
+    if (payment) {
+      payment.status = 'failed';
+      await payment.save().catch(saveError => {
+        console.error('Could not update failed public payment:', saveError);
+      });
+    }
+
+    return res.status(502).json({
+      message: 'Unable to reserve this appointment or create its payment order. Please try again.'
+    });
+  }
+}
+
+
+// Public Razorpay verification protected by the temporary checkout token.
+export async function verifyPublicSessionPayment(req, res) {
+  const transaction = await mongoose.startSession();
+
+  try {
+    const {
+      paymentId,
+      orderId,
+      signature,
+      internalPaymentId,
+      publicToken
+    } = req.body || {};
+
+    if (
+      !paymentId ||
+      !orderId ||
+      !signature ||
+      !internalPaymentId ||
+      typeof publicToken !== 'string' ||
+      publicToken.length !== 64
+    ) {
+      return res.status(400).json({
+        message: 'Missing or invalid payment verification details.'
+      });
+    }
+
+    if (!mongoose.isValidObjectId(internalPaymentId)) {
+      return res.status(400).json({
+        message: 'Invalid payment reference.'
+      });
+    }
+
+    const therapist = await Therapist.findOne({
+      slug: req.params.slug,
+      isPublished: true
+    }).select('_id');
+
+    if (!therapist) {
+      return res.status(404).json({
+        message: 'Therapist not found or profile is not published.'
+      });
+    }
+
+    const payment = await Payment.findOne({
+      _id: internalPaymentId,
+      therapist_id: therapist._id,
+      purpose: 'session',
+      gateway: 'razorpay'
+    });
+
+    if (!payment) {
+      return res.status(404).json({
+        message: 'Payment record not found.'
+      });
+    }
+
+    const storedTokenHash = payment.metadata?.publicCheckoutTokenHash;
+
+    if (
+      typeof storedTokenHash !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(storedTokenHash)
+    ) {
+      return res.status(403).json({
+        message: 'Invalid checkout authorization.'
+      });
+    }
+
+    const suppliedTokenHash = createHash('sha256')
+      .update(publicToken)
+      .digest('hex');
+
+    const storedHashBuffer = Buffer.from(storedTokenHash, 'hex');
+    const suppliedHashBuffer = Buffer.from(suppliedTokenHash, 'hex');
+
+    if (
+      storedHashBuffer.length !== suppliedHashBuffer.length ||
+      !timingSafeEqual(storedHashBuffer, suppliedHashBuffer)
+    ) {
+      return res.status(403).json({
+        message: 'Invalid checkout authorization.'
+      });
+    }
+
+    if (payment.gateway_order_id !== orderId) {
+      return res.status(400).json({
+        message: 'Payment order does not match.'
+      });
+    }
+
+    if (!verifyCheckoutSignature({
+      orderId,
+      paymentId,
+      signature
+    })) {
+      return res.status(400).json({
+        message: 'Invalid Razorpay payment signature.'
+      });
+    }
+
+    if (
+      payment.status === 'paid' &&
+      payment.gateway_transaction_id !== paymentId
+    ) {
+      return res.status(409).json({
+        message: 'This payment has already been completed with another transaction.'
+      });
+    }
+
+    if (!['pending', 'failed', 'paid'].includes(payment.status)) {
+      return res.status(409).json({
+        message: 'This payment is no longer eligible for verification.'
+      });
+    }
+
+    // Independently verify the payment with Razorpay.
+    const gatewayPayment = await fetchRazorpayPayment(paymentId);
+
+    if (
+      gatewayPayment.order_id !== orderId ||
+      Number(gatewayPayment.amount) !== Math.round(payment.amount * 100) ||
+      String(gatewayPayment.currency).toUpperCase() !== payment.currency
+    ) {
+      return res.status(400).json({
+        message: 'Razorpay payment details do not match the recorded order.'
+      });
+    }
+
+    if (gatewayPayment.status !== 'captured') {
+      return res.status(409).json({
+        message: 'Payment has not been captured yet.'
+      });
+    }
+
+    let fulfilmentResult = null;
+
+    await transaction.withTransaction(async () => {
+      await Payment.updateOne(
+        {
+          _id: payment._id,
+          therapist_id: therapist._id,
+          gateway: 'razorpay',
+          gateway_order_id: orderId,
+          status: { $in: ['pending', 'failed'] },
+          $or: [
+            { gateway_transaction_id: null },
+            { gateway_transaction_id: paymentId }
+          ]
+        },
+        {
+          $set: {
+            gateway_transaction_id: paymentId,
+            gateway_signature: signature,
+            status: 'paid',
+            verificationSource: 'razorpay_checkout',
+            paidAt: new Date()
+          }
+        },
+        { session: transaction }
+      );
+
+      let updatedPayment = await Payment.findById(payment._id)
+        .session(transaction);
+
+      if (
+        !updatedPayment ||
+        updatedPayment.status !== 'paid' ||
+        updatedPayment.gateway_transaction_id !== paymentId
+      ) {
+        const error = new Error(
+          'Payment state changed or conflicts with the captured transaction.'
+        );
+        error.statusCode = 409;
+        throw error;
       }
 
-      client.consent = {
-        accepted: true,
-        at: new Date()
-      };
-
-      // Do not turn a successful booking into a failed response
-      // if this optional profile update encounters an error.
-      await client.save().catch(error => {
-        console.error(
-          'Client profile update after booking failed:',
-          error
-        );
+      fulfilmentResult = await fulfilPaidPayment({
+        payment: updatedPayment,
+        transaction,
+        paidAt: updatedPayment.paidAt || new Date()
       });
-    }
 
-    return res.status(bookingStatus).json(bookingResponse);
-  } catch (error) {
-    console.error('Public booking error:', error);
-
-    if (createdClient) {
-      await Client.deleteOne({
-        _id: createdClient._id
-      }).catch(cleanupError => {
-        console.error('New client cleanup failed:', cleanupError);
-      });
-    }
-
-    return res.status(error.status || 500).json({
-      message: error.status
-        ? error.message
-        : 'Unable to complete your booking right now. Please try again.'
+      updatedPayment = await Payment.findById(payment._id)
+        .session(transaction);
     });
+
+    return res.status(200).json({
+      message: fulfilmentResult?.status === 'fulfilled'
+        ? 'Payment verified and appointment confirmed.'
+        : 'Payment verified. The appointment requires recovery.',
+      paymentStatus: 'paid',
+      fulfilmentStatus: fulfilmentResult?.status || 'unknown',
+      recoveryReason: fulfilmentResult?.reason || null
+    });
+  } catch (error) {
+    console.error('Public Razorpay verification error:', error);
+
+    return res.status(error.statusCode || 502).json({
+      message: error.statusCode
+        ? error.message
+        : 'Could not verify the Razorpay payment.'
+    });
+  } finally {
+    await transaction.endSession();
   }
 }

@@ -1,4 +1,3 @@
-
 import mongoose from 'mongoose';
 
 const schema = new mongoose.Schema(
@@ -6,12 +5,14 @@ const schema = new mongoose.Schema(
     therapist_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Therapist',
-      required: true
+      required: true,
+      index: true
     },
 
     client_id: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Client'
+      ref: 'Client',
+      default: null
     },
 
     startsAt: {
@@ -26,7 +27,8 @@ const schema = new mongoose.Schema(
 
     status: {
       type: String,
-      default: 'booked'
+      default: 'booked',
+      index: true
     },
 
     type: String,
@@ -34,6 +36,41 @@ const schema = new mongoose.Schema(
     timezone: {
       type: String,
       default: 'Asia/Kolkata'
+    },
+
+    // Links a temporary booking reservation to its payment.
+    payment_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Payment',
+      default: null
+    },
+
+    // Temporary reservation expiry. Used only for pending payments.
+    holdExpiresAt: {
+      type: Date,
+      default: null
+    },
+
+    // Tracks whether a package session credit was consumed.
+    clientPackage_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ClientPackage',
+      default: null
+    },
+
+    packageCreditUsed: {
+      type: Boolean,
+      default: false
+    },
+
+    packageCreditRestoredAt: {
+      type: Date,
+      default: null
+    },
+
+    cancelledAt: {
+      type: Date,
+      default: null
     },
 
     reminderSent: {
@@ -50,5 +87,15 @@ const schema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+schema.index({
+  therapist_id: 1,
+  startsAt: 1,
+  status: 1
+});
+
+schema.index({
+  payment_id: 1
+});
 
 export default mongoose.model('Session', schema);

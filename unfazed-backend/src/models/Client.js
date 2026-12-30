@@ -119,4 +119,16 @@ const schema = new mongoose.Schema(
   }
 );
 
+// Each therapist can have only one client per non-empty email address.
+schema.index(
+  { therapist_id: 1, email: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      email: { $type: 'string', $gt: '' }
+    },
+    name: 'unique_client_email_per_therapist'
+  }
+);
+
 export default mongoose.model('Client', schema);

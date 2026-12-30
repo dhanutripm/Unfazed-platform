@@ -8,10 +8,19 @@ import SessionNote from '../models/SessionNote.js';
 import Availability from '../models/Availability.js';
 import Payment from '../models/Payment.js';
 import Package from '../models/Package.js';
+import ClientPackage from '../models/ClientPackage.js';
+import {
+  isRazorpayConfigured,
+  getRazorpayKeyId,
+  createRazorpayOrder,
+  fetchRazorpayPayment,
+  verifyCheckoutSignature
+} from '../services/paymentService.js';
 import Lead from '../models/Lead.js';
 
 import { notify } from '../services/notificationService.js';
 import { createInvoice } from '../services/invoiceService.js';
+import { fulfilPaidPayment } from '../services/paymentFulfilmentService.js';
 import {
   assertCanAddClient,
   getSubscriptionDetails
@@ -19,6 +28,15 @@ import {
 
 import SubscriptionTierConfig from '../models/SubscriptionTierConfig.js';
 
+
+function demoPaymentsEnabled() {
+  return (
+    process.env.NODE_ENV === 'development' &&
+    process.env.ENABLE_DEMO_PAYMENTS === 'true' &&
+    mongoose.connection.readyState === 1 &&
+    mongoose.connection.name === 'unfazed_test'
+  );
+}
 
 const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
 
@@ -473,16 +491,91 @@ export const submitPublicIntake = async (req, res) => {
 // ==========================================
 
 export const getSessions = async (req, res) => {
-  res.json(
-    await Session.find({
+  try {
+    const sessions = await Session.find({
       therapist_id: req.therapist._id
     })
       .populate('client_id', 'name email')
-      .sort({ startsAt: 1 })
-  );
+      .populate({
+        path: 'clientPackage_id',
+        select: 'package_id totalSessions remainingSessions usedSessions expiresAt status',
+        populate: {
+          path: 'package_id',
+          select: 'name'
+        }
+      })
+      .sort({ startsAt: 1 });
+
+    return res.json(sessions);
+  } catch (error) {
+    console.error('Get sessions error:', error);
+    return res.status(500).json({
+      message: 'Could not load sessions.'
+    });
+  }
 };
 
-export const bookSession = async (req, res) => {
+export const listClientPackages = async (req, res) => {
+  try {
+    const { client_id } = req.query;
+
+    if (!client_id || !mongoose.isValidObjectId(client_id)) {
+      return res.status(400).json({
+        message: 'A valid client ID is required.'
+      });
+    }
+
+    const client = await Client.findOne({
+      _id: client_id,
+      therapist_id: req.therapist._id
+    }).select('_id');
+
+    if (!client) {
+      return res.status(404).json({
+        message: 'Client not found.'
+      });
+    }
+
+    const clientPackages = await ClientPackage.find({
+      therapist_id: req.therapist._id,
+      client_id: client._id,
+      status: 'active',
+      expiresAt: { $gt: new Date() },
+      remainingSessions: { $gt: 0 }
+    })
+      .populate('package_id', 'name sessions validityDays')
+      .sort({ expiresAt: 1 });
+
+    return res.json(clientPackages);
+  } catch (error) {
+    console.error('List client packages error:', error);
+    return res.status(500).json({
+      message: 'Could not load client package credits.'
+    });
+  }
+};
+
+export const bookSession = async (req, res, options = {}) => {
+  const {
+    sessionStatus = 'booked',
+    paymentId = null,
+    holdExpiresAt = null,
+    clientPackageId = null
+  } = options;
+
+  if (
+    !['booked', 'pending'].includes(sessionStatus) ||
+    (sessionStatus === 'pending' && (
+      !paymentId ||
+      !mongoose.Types.ObjectId.isValid(paymentId) ||
+      !holdExpiresAt ||
+      new Date(holdExpiresAt) <= new Date()
+    ))
+  ) {
+    return res.status(400).json({
+      message: 'Invalid booking reservation options.'
+    });
+  }
   let transaction;
 
   try {
@@ -494,6 +587,23 @@ export const bookSession = async (req, res) => {
     } = req.body || {};
 
     const therapistId = req.therapist._id;
+    const selectedClientPackageId =
+      clientPackageId || req.body?.clientPackage_id || null;
+
+    if (
+      selectedClientPackageId &&
+      !mongoose.isValidObjectId(selectedClientPackageId)
+    ) {
+      return res.status(400).json({
+        message: 'Invalid client package selected.'
+      });
+    }
+
+    if (selectedClientPackageId && sessionStatus !== 'booked') {
+      return res.status(400).json({
+        message: 'Package credits cannot be used for pending payment reservations.'
+      });
+    }
 
     if (!startsAt || !client_id) {
       return res.status(400).json({
@@ -786,6 +896,13 @@ export const bookSession = async (req, res) => {
       const existingSessions = await Session.find({
         therapist_id: therapistId,
         status: { $ne: 'cancelled' },
+        $or: [
+          { status: { $ne: 'pending' } },
+          {
+            status: 'pending',
+            holdExpiresAt: { $gt: new Date() }
+          }
+        ],
         startsAt: {
           $gte: searchStart,
           $lt: searchEnd
@@ -816,6 +933,43 @@ export const bookSession = async (req, res) => {
         );
       }
 
+      let consumedClientPackage = null;
+
+      if (selectedClientPackageId) {
+        consumedClientPackage = await ClientPackage.findOneAndUpdate(
+          {
+            _id: selectedClientPackageId,
+            therapist_id: therapistId,
+            client_id,
+            status: 'active',
+            expiresAt: { $gt: new Date() },
+            remainingSessions: { $gt: 0 }
+          },
+          {
+            $inc: {
+              remainingSessions: -1,
+              usedSessions: 1
+            }
+          },
+          {
+            new: true,
+            session: transaction
+          }
+        );
+
+        if (!consumedClientPackage) {
+          throw bookingError(
+            409,
+            'This package has expired or has no remaining session credits.'
+          );
+        }
+
+        if (consumedClientPackage.remainingSessions === 0) {
+          consumedClientPackage.status = 'exhausted';
+          await consumedClientPackage.save({ session: transaction });
+        }
+      }
+
       const createdSessions = await Session.create(
         [{
           therapist_id: therapistId,
@@ -823,8 +977,14 @@ export const bookSession = async (req, res) => {
           startsAt: start,
           duration: sessionDuration,
           type,
-          status: 'booked',
-          timezone: bookingTimezone
+          status: sessionStatus,
+          timezone: bookingTimezone,
+          payment_id: paymentId,
+          holdExpiresAt: sessionStatus === 'pending'
+            ? holdExpiresAt
+            : null,
+          clientPackage_id: consumedClientPackage?._id || null,
+          packageCreditUsed: Boolean(consumedClientPackage)
         }],
         {
           session: transaction
@@ -832,12 +992,45 @@ export const bookSession = async (req, res) => {
       );
 
       bookedSession = createdSessions[0];
+
+      // Link the pending session and payment in the same transaction.
+      if (sessionStatus === 'pending') {
+        const linkedPayment = await Payment.findOneAndUpdate(
+          {
+            _id: paymentId,
+            therapist_id: therapistId,
+            client_id,
+            purpose: 'session',
+            status: 'pending'
+          },
+          {
+            $set: {
+              session_id: bookedSession._id
+            }
+          },
+          {
+            new: true,
+            session: transaction
+          }
+        );
+
+        if (!linkedPayment) {
+          throw bookingError(
+            409,
+            'The payment reservation is no longer valid. Please try again.'
+          );
+        }
+      }
     });
 
     // The transaction has committed successfully here.
     // Send notifications outside the transaction so retries
     // cannot accidentally send duplicate confirmation emails.
-    if (client.email && bookedSession) {
+    if (
+      sessionStatus === 'booked' &&
+      client.email &&
+      bookedSession
+    ) {
       const formattedDate = new Intl.DateTimeFormat('en-IN', {
         timeZone: bookingTimezone,
         dateStyle: 'long'
@@ -879,7 +1072,9 @@ Team Unfazed`
     }
 
     return res.status(201).json({
-      message: 'Appointment booked successfully.',
+      message: sessionStatus === 'pending'
+        ? 'Appointment time temporarily reserved. Complete payment to confirm.'
+        : 'Appointment booked successfully.',
       session: bookedSession
     });
 
@@ -1174,6 +1369,169 @@ export const saveAvailability = async (req, res) => {
   }
 };
 
+export const cancelSession = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({
+      message: 'Invalid session ID.'
+    });
+  }
+
+  const transaction = await mongoose.startSession();
+
+  try {
+    transaction.startTransaction();
+
+    const session = await Session.findOne({
+      _id: req.params.id,
+      therapist_id: req.therapist._id
+    }).session(transaction);
+
+    if (!session) {
+      await transaction.abortTransaction();
+
+      return res.status(404).json({
+        message: 'Session not found.'
+      });
+    }
+
+    if (session.status !== 'booked') {
+      await transaction.abortTransaction();
+
+      return res.status(409).json({
+        message: 'Only booked sessions can be cancelled.'
+      });
+    }
+
+    const now = new Date();
+
+    const update = {
+      status: 'cancelled',
+      cancelledAt: now
+    };
+
+    if (session.packageCreditUsed) {
+      if (!session.clientPackage_id) {
+        throw new Error(
+          'Package-funded session is missing its client package reference.'
+        );
+      }
+
+      if (session.packageCreditRestoredAt) {
+        const error = new Error(
+          'Package credit was already restored for this session.'
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+
+      update.packageCreditRestoredAt = now;
+    }
+
+    const cancelledSession = await Session.findOneAndUpdate(
+      {
+        _id: session._id,
+        therapist_id: req.therapist._id,
+        status: 'booked',
+        ...(session.packageCreditUsed
+          ? { packageCreditRestoredAt: null }
+          : {})
+      },
+      {
+        $set: update
+      },
+      {
+        new: true,
+        runValidators: true,
+        session: transaction
+      }
+    );
+
+    if (!cancelledSession) {
+      const error = new Error(
+        'Session status changed before cancellation. Please refresh and try again.'
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    let creditRestored = false;
+
+    if (session.packageCreditUsed) {
+      const clientPackage = await ClientPackage.findOne({
+        _id: session.clientPackage_id,
+        therapist_id: req.therapist._id,
+        client_id: session.client_id
+      }).session(transaction);
+
+      if (!clientPackage) {
+        throw new Error(
+          'The client package linked to this session could not be found.'
+        );
+      }
+
+      // A refunded package is not reactivated by cancelling an appointment.
+      if (clientPackage.status !== 'refunded') {
+        const restoredPackage = await ClientPackage.findOneAndUpdate(
+          {
+            _id: clientPackage._id,
+            therapist_id: req.therapist._id,
+            client_id: session.client_id,
+            usedSessions: { $gt: 0 },
+            remainingSessions: { $lt: clientPackage.totalSessions }
+          },
+          {
+            $inc: {
+              remainingSessions: 1,
+              usedSessions: -1
+            },
+            $set: {
+              status: clientPackage.expiresAt <= now
+                ? 'expired'
+                : 'active'
+            }
+          },
+          {
+            new: true,
+            session: transaction
+          }
+        );
+
+        if (!restoredPackage) {
+          throw new Error(
+            'Package credit could not be restored safely.'
+          );
+        }
+
+        creditRestored = true;
+      }
+    }
+
+    await transaction.commitTransaction();
+
+    return res.status(200).json({
+      message: creditRestored
+        ? 'Session cancelled and package credit restored.'
+        : 'Session cancelled successfully.',
+      session: cancelledSession,
+      creditRestored
+    });
+  } catch (error) {
+    if (transaction.inTransaction()) {
+      await transaction.abortTransaction();
+    }
+
+    console.error('Cancel session error:', error);
+
+    return res.status(error.statusCode || 500).json({
+      message: error.statusCode
+        ? error.message
+        : 'Could not cancel session. Please try again.'
+    });
+  } finally {
+    await transaction.endSession();
+  }
+};
+
 export const getAvailability = async (req, res) => {
   try {
     const availability = await Availability.findOne({
@@ -1235,49 +1593,693 @@ export const sharedNotes = async (req, res) => {
 
 export const createPayment = async (req, res) => {
   try {
-    const { client_id, amount, currency = 'INR' } = req.body;
+    const {
+      client_id,
+      purpose = 'manual',
+      package_id,
+      amount,
+      currency
+    } = req.body;
 
-    const sessionAmount = Number(amount);
-
-    if (!Number.isFinite(sessionAmount) || sessionAmount <= 0) {
+    if (!['manual', 'package'].includes(purpose)) {
       return res.status(400).json({
-        message: 'Please enter a valid session amount.'
+        message: 'Unsupported payment purpose.'
       });
     }
 
-    const platformFee = Number((sessionAmount * 0.05).toFixed(2));
+    if (!client_id || !mongoose.isValidObjectId(client_id)) {
+      return res.status(400).json({
+        message: 'Please select a valid client.'
+      });
+    }
+
+    const client = await Client.findOne({
+      _id: client_id,
+      therapist_id: req.therapist._id
+    });
+
+    if (!client) {
+      return res.status(404).json({
+        message: 'Client not found.'
+      });
+    }
+
+    let packageRecord = null;
+    let paymentAmount;
+    let packageSnapshot = null;
+    let normalizedCurrency;
+
+    if (purpose === 'package') {
+      if (!package_id || !mongoose.isValidObjectId(package_id)) {
+        return res.status(400).json({
+          message: 'Please select a valid package.'
+        });
+      }
+
+      packageRecord = await Package.findOne({
+        _id: package_id,
+        therapist_id: req.therapist._id,
+        active: true
+      });
+
+      if (!packageRecord) {
+        return res.status(404).json({
+          message: 'Active package not found.'
+        });
+      }
+
+      paymentAmount = Number(packageRecord.price);
+      normalizedCurrency = String(
+        req.therapist.currency || 'INR'
+      ).toUpperCase();
+
+      packageSnapshot = {
+        name: packageRecord.name,
+        sessions: packageRecord.sessions,
+        validityDays: packageRecord.validityDays,
+        price: packageRecord.price
+      };
+    } else {
+      paymentAmount = Number(amount);
+      normalizedCurrency = String(
+        currency || req.therapist.currency || 'INR'
+      ).toUpperCase();
+    }
+
+    if (
+      !Number.isFinite(paymentAmount) ||
+      paymentAmount <= 0 ||
+      !/^[A-Z]{3}$/.test(normalizedCurrency)
+    ) {
+      return res.status(400).json({
+        message: 'Please enter a valid amount and currency.'
+      });
+    }
+
+    const platformFee = Number(
+      (paymentAmount * 0.05).toFixed(2)
+    );
+
+    const totalAmount = Number(
+      (paymentAmount + platformFee).toFixed(2)
+    );
+
+    const payment = await Payment.create({
+      therapist_id: req.therapist._id,
+      client_id: client._id,
+      package_id: packageRecord?._id || null,
+      purpose,
+      gateway: 'manual',
+      amount: totalAmount,
+      platform_fee: platformFee,
+      net_amount: paymentAmount,
+      currency: normalizedCurrency,
+      status: 'pending',
+      metadata: {
+        paymentMethod: 'offline',
+        ...(packageSnapshot ? { packageSnapshot } : {})
+      }
+    });
+
+    return res.status(201).json({
+      payment,
+      breakdown: {
+        itemAmount: paymentAmount,
+        platformFee,
+        platformFeePercentage: 5,
+        totalAmount,
+        therapistReceives: paymentAmount
+      },
+      mode: 'manual',
+      message: 'Offline payment recorded as pending. Mark it as paid only after receiving the payment.'
+    });
+  } catch (error) {
+    console.error('Create manual payment error:', error);
+
+    return res.status(500).json({
+      message: 'Could not create payment.'
+    });
+  }
+};
+
+export const createRazorpayPaymentOrder = async (req, res) => {
+  let payment;
+
+  try {
+    if (!isRazorpayConfigured()) {
+      return res.status(503).json({
+        message: 'Online payments are not configured yet.'
+      });
+    }
+
+    const {
+      client_id,
+      purpose = 'manual',
+      package_id,
+      amount,
+      currency
+    } = req.body;
+
+    if (!['manual', 'package'].includes(purpose)) {
+      return res.status(400).json({
+        message: 'Unsupported payment purpose.'
+      });
+    }
+
+    if (!client_id || !mongoose.isValidObjectId(client_id)) {
+      return res.status(400).json({
+        message: 'Please select a valid client.'
+      });
+    }
+
+    const client = await Client.findOne({
+      _id: client_id,
+      therapist_id: req.therapist._id
+    });
+
+    if (!client) {
+      return res.status(404).json({
+        message: 'Client not found.'
+      });
+    }
+
+    let packageRecord = null;
+    let sessionAmount;
+    let packageSnapshot = null;
+
+    if (purpose === 'package') {
+      if (!package_id || !mongoose.isValidObjectId(package_id)) {
+        return res.status(400).json({
+          message: 'Please select a valid package.'
+        });
+      }
+
+      packageRecord = await Package.findOne({
+        _id: package_id,
+        therapist_id: req.therapist._id,
+        active: true
+      });
+
+      if (!packageRecord) {
+        return res.status(404).json({
+          message: 'Active package not found.'
+        });
+      }
+
+      sessionAmount = Number(packageRecord.price);
+
+      packageSnapshot = {
+        name: packageRecord.name,
+        sessions: packageRecord.sessions,
+        validityDays: packageRecord.validityDays,
+        price: packageRecord.price
+      };
+    } else {
+      sessionAmount = Number(amount);
+    }
+
+    // Package prices always use the therapist's configured currency.
+    // Only manual payments may provide a currency in the request.
+    const normalizedCurrency = String(
+      purpose === 'package'
+        ? (req.therapist.currency || 'INR')
+        : (currency || req.therapist.currency || 'INR')
+    ).toUpperCase();
+
+    if (
+      !Number.isFinite(sessionAmount) ||
+      sessionAmount <= 0 ||
+      !/^[A-Z]{3}$/.test(normalizedCurrency)
+    ) {
+      return res.status(400).json({
+        message: 'Please enter a valid amount and currency.'
+      });
+    }
+
+    const platformFee = Number(
+      (sessionAmount * 0.05).toFixed(2)
+    );
 
     const totalAmount = Number(
       (sessionAmount + platformFee).toFixed(2)
     );
 
-    const payment = await Payment.create({
+    payment = await Payment.create({
       therapist_id: req.therapist._id,
-      client_id,
+      client_id: client._id,
+      package_id: packageRecord?._id || null,
+      purpose,
+      gateway: 'razorpay',
       amount: totalAmount,
       platform_fee: platformFee,
       net_amount: sessionAmount,
-      currency,
-      status: 'pending'
+      currency: normalizedCurrency,
+      status: 'pending',
+      metadata: {
+        paymentMethod: 'razorpay',
+        ...(packageSnapshot ? { packageSnapshot } : {})
+      }
     });
 
-    res.status(201).json({
-      payment,
+    const order = await createRazorpayOrder({
+      amount: totalAmount,
+      currency: normalizedCurrency,
+      receipt: `unfazed_${payment._id}`,
+      notes: {
+        paymentId: String(payment._id),
+        therapistId: String(req.therapist._id),
+        clientId: String(client._id),
+        purpose
+      }
+    });
+
+    payment.gateway_order_id = order.id;
+    await payment.save();
+
+    return res.status(201).json({
+      paymentId: payment._id,
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      keyId: getRazorpayKeyId(),
+      purpose,
+      package: packageSnapshot,
       breakdown: {
-        sessionAmount,
+        itemAmount: sessionAmount,
         platformFee,
-        platformFeePercentage: 5,
-        totalAmount,
-        therapistReceives: sessionAmount
-      },
-      mode: 'demo',
-      message: 'Payment recorded. Configure Razorpay keys and webhook before accepting real payments.'
+        totalAmount
+      }
     });
   } catch (error) {
-    res.status(500).json({
-      message: 'Could not create payment.',
-      error: error.message
+    console.error('Create Razorpay order error:', error);
+
+    if (payment) {
+      payment.status = 'failed';
+      await payment.save().catch(saveError => {
+        console.error('Could not update failed payment:', saveError);
+      });
+    }
+
+    return res.status(502).json({
+      message: 'Could not create the online payment order.'
     });
+  }
+};
+
+export const verifyRazorpayPayment = async (req, res) => {
+  const transaction = await mongoose.startSession();
+
+  try {
+    const {
+      paymentId,
+      orderId,
+      signature,
+      internalPaymentId
+    } = req.body;
+
+    if (!paymentId || !orderId || !signature || !internalPaymentId) {
+      return res.status(400).json({
+        message: 'Missing Razorpay verification details.'
+      });
+    }
+
+    if (!mongoose.isValidObjectId(internalPaymentId)) {
+      return res.status(400).json({
+        message: 'Invalid internal payment reference.'
+      });
+    }
+
+    const payment = await Payment.findOne({
+      _id: internalPaymentId,
+      therapist_id: req.therapist._id,
+      gateway: 'razorpay'
+    });
+
+    if (!payment) {
+      return res.status(404).json({
+        message: 'Payment record not found.'
+      });
+    }
+
+    if (payment.gateway_order_id !== orderId) {
+      return res.status(400).json({
+        message: 'Payment order does not match.'
+      });
+    }
+
+    if (!verifyCheckoutSignature({
+      orderId,
+      paymentId,
+      signature
+    })) {
+      return res.status(400).json({
+        message: 'Invalid Razorpay payment signature.'
+      });
+    }
+
+    if (
+      payment.status === 'paid' &&
+      payment.gateway_transaction_id !== paymentId
+    ) {
+      return res.status(409).json({
+        message: 'This payment record has already been completed.'
+      });
+    }
+
+    if (!['pending', 'failed', 'paid'].includes(payment.status)) {
+      return res.status(409).json({
+        message: 'This payment is no longer eligible for verification.'
+      });
+    }
+
+    // Verify the transaction directly with Razorpay before changing our DB.
+    const gatewayPayment = await fetchRazorpayPayment(paymentId);
+
+    if (
+      gatewayPayment.order_id !== orderId ||
+      Number(gatewayPayment.amount) !== Math.round(payment.amount * 100) ||
+      String(gatewayPayment.currency).toUpperCase() !== payment.currency
+    ) {
+      return res.status(400).json({
+        message: 'Razorpay payment details do not match the recorded order.'
+      });
+    }
+
+    if (gatewayPayment.status !== 'captured') {
+      return res.status(409).json({
+        message: 'Payment has not been captured yet.'
+      });
+    }
+
+    let updatedPayment = null;
+
+    await transaction.withTransaction(async () => {
+      // Checkout and webhook may arrive together. Only the same captured
+      // gateway transaction is allowed to converge on this payment record.
+      await Payment.updateOne(
+        {
+          _id: payment._id,
+          therapist_id: req.therapist._id,
+          gateway: 'razorpay',
+          gateway_order_id: orderId,
+          status: { $in: ['pending', 'failed'] },
+          $or: [
+            { gateway_transaction_id: null },
+            { gateway_transaction_id: paymentId }
+          ]
+        },
+        {
+          $set: {
+            gateway_transaction_id: paymentId,
+            gateway_signature: signature,
+            status: 'paid',
+            verificationSource: 'razorpay_checkout',
+            paidAt: new Date()
+          }
+        },
+        { session: transaction }
+      );
+
+      updatedPayment = await Payment.findById(payment._id)
+        .session(transaction);
+
+      if (
+        !updatedPayment ||
+        updatedPayment.status !== 'paid' ||
+        updatedPayment.gateway_transaction_id !== paymentId
+      ) {
+        const error = new Error(
+          'Payment state changed or conflicts with the captured transaction.'
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+
+      await fulfilPaidPayment({
+        payment: updatedPayment,
+        transaction,
+        paidAt: updatedPayment.paidAt || new Date()
+      });
+
+      updatedPayment = await Payment.findById(payment._id)
+        .session(transaction);
+    });
+
+    const fulfilmentStatus =
+      updatedPayment.metadata?.fulfilmentStatus || 'not_required';
+
+    return res.status(200).json({
+      message: fulfilmentStatus === 'fulfilled'
+        ? 'Payment verified and fulfilment completed.'
+        : fulfilmentStatus === 'requires_recovery'
+          ? 'Payment verified, but the related booking or package requires recovery.'
+          : 'Payment verified successfully.',
+      payment: updatedPayment,
+      fulfilmentStatus,
+      recoveryReason: updatedPayment.metadata?.fulfilmentReason || null
+    });
+  } catch (error) {
+    console.error('Razorpay verification error:', error);
+
+    return res.status(error.statusCode || 502).json({
+      message: error.statusCode
+        ? error.message
+        : 'Could not verify the Razorpay payment.'
+    });
+  } finally {
+    await transaction.endSession();
+  }
+};
+
+
+// Development-only simulated payments. Never contacts a real payment gateway.
+export const createDemoPayment = async (req, res) => {
+  if (!demoPaymentsEnabled()) {
+    return res.status(404).json({ message: 'Not found.' });
+  }
+
+  const {
+    client_id,
+    purpose = 'package',
+    package_id,
+    amount,
+    currency,
+    outcome
+  } = req.body;
+
+  if (!['package', 'manual'].includes(purpose)) {
+    return res.status(400).json({
+      message: 'Demo payments support package and manual payments only.'
+    });
+  }
+
+  if (!['success', 'failure'].includes(outcome)) {
+    return res.status(400).json({
+      message: 'Choose a success or failure demo outcome.'
+    });
+  }
+
+  if (!mongoose.isValidObjectId(client_id)) {
+    return res.status(400).json({ message: 'Select a valid client.' });
+  }
+
+  const transaction = await mongoose.startSession();
+  let result;
+
+  try {
+    await transaction.withTransaction(async () => {
+      const client = await Client.findOne({
+        _id: client_id,
+        therapist_id: req.therapist._id
+      }).session(transaction);
+
+      if (!client) {
+        throw Object.assign(new Error('Client not found.'), {
+          statusCode: 404
+        });
+      }
+
+      let packageRecord = null;
+      let itemAmount;
+      let normalizedCurrency;
+      let packageSnapshot = null;
+
+      if (purpose === 'package') {
+        if (!mongoose.isValidObjectId(package_id)) {
+          throw Object.assign(new Error('Select a valid package.'), {
+            statusCode: 400
+          });
+        }
+
+        packageRecord = await Package.findOne({
+          _id: package_id,
+          therapist_id: req.therapist._id,
+          active: true
+        }).session(transaction);
+
+        if (!packageRecord) {
+          throw Object.assign(new Error('Active package not found.'), {
+            statusCode: 404
+          });
+        }
+
+        itemAmount = Number(packageRecord.price);
+        normalizedCurrency = String(
+          req.therapist.currency || 'INR'
+        ).toUpperCase();
+
+        packageSnapshot = {
+          name: packageRecord.name,
+          sessions: packageRecord.sessions,
+          validityDays: packageRecord.validityDays,
+          price: packageRecord.price
+        };
+      } else {
+        itemAmount = Number(amount);
+        normalizedCurrency = String(
+          currency || req.therapist.currency || 'INR'
+        ).toUpperCase();
+      }
+
+      if (
+        !Number.isFinite(itemAmount) ||
+        itemAmount <= 0 ||
+        !/^[A-Z]{3}$/.test(normalizedCurrency)
+      ) {
+        throw Object.assign(new Error('Invalid payment amount or currency.'), {
+          statusCode: 400
+        });
+      }
+
+      const platformFee = Number((itemAmount * 0.05).toFixed(2));
+      const totalAmount = Number((itemAmount + platformFee).toFixed(2));
+
+      const payment = new Payment({
+        therapist_id: req.therapist._id,
+        client_id: client._id,
+        package_id: packageRecord?._id || null,
+        purpose,
+        gateway: 'demo',
+        amount: totalAmount,
+        platform_fee: platformFee,
+        net_amount: itemAmount,
+        currency: normalizedCurrency,
+        status: outcome === 'success' ? 'paid' : 'failed',
+        verificationSource: outcome === 'success' ? 'demo' : null,
+        paidAt: outcome === 'success' ? new Date() : null,
+        gateway_transaction_id: null,
+        metadata: {
+          paymentMethod: 'demo',
+          demoPayment: true,
+          demoLabel: 'DEMO PAYMENT - NO REAL MONEY',
+          demoOutcome: outcome,
+          ...(packageSnapshot ? { packageSnapshot } : {})
+        }
+      });
+
+      if (outcome === 'success') {
+        payment.gateway_transaction_id = `demo_${payment._id}`;
+      }
+
+      await payment.save({ session: transaction });
+
+      let fulfilment = { status: 'not_required' };
+
+      if (outcome === 'success') {
+        fulfilment = await fulfilPaidPayment({
+          payment,
+          transaction,
+          paidAt: payment.paidAt
+        });
+      }
+
+      result = {
+        payment: payment.toObject(),
+        fulfilmentStatus: fulfilment.status,
+        recoveryReason: fulfilment.reason || null
+      };
+    });
+
+    return res.status(201).json({
+      message: outcome === 'success'
+        ? 'DEMO PAYMENT SUCCESSFUL — NO REAL MONEY WAS CHARGED.'
+        : 'DEMO PAYMENT FAILED — NO REAL MONEY WAS CHARGED.',
+      demo: true,
+      ...result
+    });
+  } catch (error) {
+    console.error('Demo payment error:', error);
+
+    return res.status(error.statusCode || 500).json({
+      message: error.statusCode
+        ? error.message
+        : 'Could not process demo payment.'
+    });
+  } finally {
+    await transaction.endSession();
+  }
+};
+
+// Re-run package fulfilment to verify duplicate processing is idempotent.
+export const retryDemoPaymentFulfilment = async (req, res) => {
+  if (!demoPaymentsEnabled()) {
+    return res.status(404).json({ message: 'Not found.' });
+  }
+
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ message: 'Invalid payment ID.' });
+  }
+
+  const transaction = await mongoose.startSession();
+
+  try {
+    let result;
+
+    await transaction.withTransaction(async () => {
+      const payment = await Payment.findOne({
+        _id: req.params.id,
+        therapist_id: req.therapist._id,
+        gateway: 'demo',
+        status: 'paid',
+        purpose: 'package',
+        'metadata.demoPayment': true
+      }).session(transaction);
+
+      if (!payment) {
+        throw Object.assign(
+          new Error('Paid demo package payment not found.'),
+          { statusCode: 404 }
+        );
+      }
+
+      const fulfilment = await fulfilPaidPayment({
+        payment,
+        transaction,
+        paidAt: payment.paidAt
+      });
+
+      result = {
+        payment: payment.toObject(),
+        fulfilmentStatus: fulfilment.status,
+        recoveryReason: fulfilment.reason || null
+      };
+    });
+
+    return res.json({
+      message: 'Demo package fulfilment processed safely.',
+      demo: true,
+      ...result
+    });
+  } catch (error) {
+    console.error('Demo fulfilment retry error:', error);
+
+    return res.status(error.statusCode || 500).json({
+      message: error.statusCode
+        ? error.message
+        : 'Could not retry demo payment fulfilment.'
+    });
+  } finally {
+    await transaction.endSession();
   }
 };
 
@@ -1290,64 +2292,134 @@ export const listPayments = async (req, res) => {
 };
 
 export const markPaymentPaid = async (req, res) => {
+  const transaction = await mongoose.startSession();
+
   try {
+    transaction.startTransaction();
+
+    const existingPayment = await Payment.findOne({
+      _id: req.params.id,
+      therapist_id: req.therapist._id
+    }).session(transaction);
+
+    if (!existingPayment) {
+      await transaction.abortTransaction();
+
+      return res.status(404).json({
+        message: 'Payment not found.'
+      });
+    }
+
+    if (existingPayment.gateway !== 'manual') {
+      await transaction.abortTransaction();
+
+      return res.status(403).json({
+        message: 'Online payments must be verified through Razorpay.'
+      });
+    }
+
+    if (existingPayment.status !== 'pending') {
+      await transaction.abortTransaction();
+
+      return res.status(409).json({
+        message: 'Only pending offline payments can be marked as paid.'
+      });
+    }
+
+    const paidAt = new Date();
+
     const payment = await Payment.findOneAndUpdate(
       {
-        _id: req.params.id,
+        _id: existingPayment._id,
         therapist_id: req.therapist._id,
+        gateway: 'manual',
         status: 'pending'
       },
       {
         $set: {
-          status: 'paid'
+          status: 'paid',
+          verificationSource: 'manual',
+          paidAt
         }
       },
       {
         new: true,
-        runValidators: true
+        runValidators: true,
+        session: transaction
       }
     );
 
     if (!payment) {
-      const existingPayment = await Payment.findOne({
-        _id: req.params.id,
-        therapist_id: req.therapist._id
-      });
-
-      if (!existingPayment) {
-        return res.status(404).json({
-          message: 'Payment not found.'
-        });
-      }
-
-      return res.status(400).json({
-        message: 'This payment is not pending.'
-      });
+      throw new Error('Payment status changed before confirmation.');
     }
 
-    res.status(200).json({
-      message: 'Payment marked as paid successfully.',
-      payment
+    const fulfilment = await fulfilPaidPayment({
+      payment,
+      transaction,
+      paidAt
+    });
+
+    await transaction.commitTransaction();
+
+    return res.status(200).json({
+      message: fulfilment.status === 'requires_recovery'
+        ? 'Payment was recorded, but the related booking or package requires recovery.'
+        : payment.purpose === 'package'
+          ? 'Offline payment received and package activated.'
+          : 'Offline payment marked as received.',
+      payment,
+      fulfilmentStatus: fulfilment.status,
+      recoveryReason: fulfilment.reason || null
     });
   } catch (error) {
+    if (transaction.inTransaction()) {
+      await transaction.abortTransaction();
+    }
+
     console.error('Mark payment paid error:', error);
 
-    res.status(500).json({
-      message: 'Could not update payment status.',
-      error: error.message
+    return res.status(500).json({
+      message: 'Could not update payment status.'
     });
+  } finally {
+    await transaction.endSession();
   }
 };
 
 export const invoice = async (req, res) => {
-  const p = await Payment.findOne({
-    _id: req.params.id,
-    therapist_id: req.therapist._id
-  });
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        message: 'Invalid payment ID.'
+      });
+    }
 
-  if (!p) return res.sendStatus(404);
+    const payment = await Payment.findOne({
+      _id: req.params.id,
+      therapist_id: req.therapist._id
+    })
+      .populate('therapist_id', 'name email location currency')
+      .populate('client_id', 'name email phone')
+      .populate('session_id', 'startsAt duration');
 
-  createInvoice(res, p);
+    if (!payment) {
+      return res.status(404).json({
+        message: 'Payment not found.'
+      });
+    }
+
+    return createInvoice(res, payment);
+  } catch (error) {
+    console.error('Generate invoice error:', error);
+
+    if (!res.headersSent) {
+      return res.status(500).json({
+        message: 'Could not generate the payment invoice.'
+      });
+    }
+
+    return res.destroy(error);
+  }
 };
 
 // ==========================================
@@ -1355,20 +2427,141 @@ export const invoice = async (req, res) => {
 // ==========================================
 
 export const listPackages = async (req, res) => {
-  res.json(
-    await Package.find({
+  try {
+    const packages = await Package.find({
       therapist_id: req.therapist._id
-    })
-  );
+    }).sort({ createdAt: -1 });
+
+    return res.json(packages);
+  } catch (error) {
+    console.error('List packages error:', error);
+    return res.status(500).json({
+      message: 'Could not load packages.'
+    });
+  }
 };
 
 export const createPackage = async (req, res) => {
-  const p = await Package.create({
-    ...req.body,
-    therapist_id: req.therapist._id
-  });
+  try {
+    const {
+      name,
+      sessions,
+      price,
+      validityDays,
+      description = ''
+    } = req.body;
 
-  res.status(201).json(p);
+    const packageRecord = await Package.create({
+      therapist_id: req.therapist._id,
+      name,
+      sessions,
+      price,
+      validityDays,
+      description,
+      active: true
+    });
+
+    return res.status(201).json(packageRecord);
+  } catch (error) {
+    if (error.name === 'ValidationError' || error.name === 'CastError') {
+      return res.status(400).json({ message: error.message });
+    }
+
+    console.error('Create package error:', error);
+    return res.status(500).json({
+      message: 'Could not create package.'
+    });
+  }
+};
+
+export const updatePackage = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid package ID.' });
+    }
+
+    const allowedFields = [
+      'name', 'sessions', 'price', 'validityDays', 'description', 'active'
+    ];
+
+    const updates = {};
+
+    for (const field of allowedFields) {
+      if (Object.prototype.hasOwnProperty.call(req.body, field)) {
+        updates[field] = req.body[field];
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({
+        message: 'No valid package fields were provided.'
+      });
+    }
+
+    if (
+      Object.prototype.hasOwnProperty.call(updates, 'active') &&
+      typeof updates.active !== 'boolean'
+    ) {
+      return res.status(400).json({
+        message: 'Active must be true or false.'
+      });
+    }
+
+    const packageRecord = await Package.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        therapist_id: req.therapist._id
+      },
+      { $set: updates },
+      { new: true, runValidators: true }
+    );
+
+    if (!packageRecord) {
+      return res.status(404).json({ message: 'Package not found.' });
+    }
+
+    return res.json(packageRecord);
+  } catch (error) {
+    if (error.name === 'ValidationError' || error.name === 'CastError') {
+      return res.status(400).json({ message: error.message });
+    }
+
+    console.error('Update package error:', error);
+    return res.status(500).json({
+      message: 'Could not update package.'
+    });
+  }
+};
+
+export const deactivatePackage = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid package ID.' });
+    }
+
+    const packageRecord = await Package.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        therapist_id: req.therapist._id
+      },
+      { $set: { active: false } },
+      { new: true, runValidators: true }
+    );
+
+    if (!packageRecord) {
+      return res.status(404).json({ message: 'Package not found.' });
+    }
+
+    return res.json({
+      message: 'Package deactivated. Existing client credits remain valid.',
+      package: packageRecord
+    });
+  } catch (error) {
+    console.error('Deactivate package error:', error);
+    return res.status(500).json({
+      message: 'Could not deactivate package.'
+    });
+  }
 };
 
 // ==========================================

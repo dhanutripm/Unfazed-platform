@@ -1,0 +1,279 @@
+.packages-page {
+  padding: 28px;
+  color: #343039;
+}
+
+.packages-header,
+.packages-section-heading,
+.packages-form-actions,
+.package-card-top,
+.package-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.packages-header {
+  margin-bottom: 26px;
+}
+
+.packages-eyebrow {
+  color: #a8757b;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  margin-bottom: 8px;
+}
+
+.packages-header h1 {
+  font-size: 30px;
+  margin: 0 0 8px;
+}
+
+.packages-header p,
+.packages-section-heading p {
+  color: #77717a;
+  margin: 0;
+  line-height: 1.6;
+}
+
+.packages-primary-btn,
+.packages-secondary-btn,
+.packages-danger-btn,
+.packages-text-btn {
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  padding: 11px 16px;
+}
+
+.packages-primary-btn {
+  background: #343039;
+  color: white;
+}
+
+.packages-primary-btn:disabled,
+.packages-secondary-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.packages-secondary-btn {
+  background: #f2eeee;
+  color: #49434b;
+}
+
+.packages-danger-btn {
+  background: #fff0ef;
+  color: #a33e43;
+}
+
+.packages-text-btn {
+  background: transparent;
+  color: #8e666c;
+}
+
+.packages-alert {
+  border-radius: 9px;
+  margin-bottom: 16px;
+  padding: 12px 15px;
+}
+
+.packages-alert.error {
+  background: #fff0ef;
+  color: #a33e43;
+}
+
+.packages-alert.success {
+  background: #edf7ef;
+  color: #326b43;
+}
+
+.packages-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 25px;
+}
+
+.packages-summary > div,
+.packages-form-card,
+.package-card,
+.packages-empty {
+  background: white;
+  border: 1px solid #eee8e8;
+  border-radius: 13px;
+  padding: 20px;
+}
+
+.packages-summary span {
+  color: #77717a;
+  display: block;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.packages-summary strong {
+  font-size: 25px;
+}
+
+.packages-form-card {
+  margin-bottom: 28px;
+}
+
+.packages-section-heading {
+  margin-bottom: 20px;
+}
+
+.packages-section-heading h2 {
+  font-size: 19px;
+  margin: 0 0 6px;
+}
+
+.packages-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 17px;
+}
+
+.packages-form-grid label {
+  color: #514b54;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 8px;
+}
+
+.packages-form-grid input,
+.packages-form-grid textarea {
+  background: #fff;
+  border: 1px solid #e4dddd;
+  border-radius: 8px;
+  color: #343039;
+  font: inherit;
+  font-weight: 400;
+  outline: none;
+  padding: 11px 12px;
+  width: 100%;
+}
+
+.packages-form-grid input:focus,
+.packages-form-grid textarea:focus {
+  border-color: #c58e91;
+}
+
+.packages-description-field {
+  grid-column: 1 / -1;
+}
+
+.packages-form-actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+
+.packages-list-section {
+  margin-top: 28px;
+}
+
+.packages-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+  gap: 17px;
+}
+
+.package-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.package-status {
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 9px;
+}
+
+.package-status.active {
+  background: #edf7ef;
+  color: #326b43;
+}
+
+.package-status.inactive {
+  background: #f1eeee;
+  color: #716a72;
+}
+
+.package-session-count {
+  color: #77717a;
+  font-size: 12px;
+}
+
+.package-card h3 {
+  font-size: 19px;
+  margin: 19px 0 7px;
+}
+
+.package-description {
+  color: #77717a;
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 38px;
+}
+
+.package-price {
+  font-size: 25px;
+  margin-top: 12px;
+}
+
+.package-validity {
+  color: #77717a;
+  font-size: 12px;
+  margin: 8px 0 20px;
+}
+
+.package-card-actions {
+  justify-content: flex-start;
+  margin-top: auto;
+}
+
+.packages-empty {
+  color: #77717a;
+  text-align: center;
+  padding: 38px 20px;
+}
+
+.packages-empty h3 {
+  color: #343039;
+}
+
+.packages-empty .packages-primary-btn {
+  margin-top: 12px;
+}
+
+@media (max-width: 700px) {
+  .packages-page {
+    padding: 17px;
+  }
+
+  .packages-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .packages-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .packages-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .packages-description-field {
+    grid-column: auto;
+  }
+}

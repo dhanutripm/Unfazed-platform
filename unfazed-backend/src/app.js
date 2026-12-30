@@ -11,6 +11,7 @@ import coreRoutes from './routes/coreRoutes.js';
 import chatRoutes from './routes/chatRoutes.js';
 import Therapist from './models/Therapist.js';
 import errorHandler from './middleware/errorHandler.js';
+import { handleRazorpayWebhook } from './controllers/paymentWebhookController.js';
 
 const app = express();
 
@@ -60,6 +61,13 @@ app.use(cors({
   },
   credentials: true
 }));
+
+// Preserve the raw request body for Razorpay signature verification.
+app.post(
+  '/api/payments/razorpay/webhook',
+  express.raw({ type: 'application/json', limit: '2mb' }),
+  handleRazorpayWebhook
+);
 
 app.use(express.json({ limit: '2mb' }));
 

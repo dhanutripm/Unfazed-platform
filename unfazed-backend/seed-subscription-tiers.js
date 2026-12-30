@@ -54,7 +54,28 @@ const tiers = [
 
 async function seedTiers() {
   try {
-    await mongoose.connect(process.env.MONGO_URI);
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Refusing to seed subscription plans in production.');
+    }
+
+    const originalUri = process.env.MONGO_URI;
+    if (!originalUri) {
+      throw new Error('MONGO_URI is missing.');
+    }
+
+    const testUri = new URL(originalUri);
+    const sourceDatabase = decodeURIComponent(testUri.pathname.slice(1));
+
+    if (sourceDatabase !== 'unfazed_dev') {
+      throw new Error(
+        'Safety check failed: expected source database unfazed_dev.'
+      );
+    }
+
+    testUri.pathname = '/unfazed_test';
+
+    await mongoose.connect(testUri.toString());
+    console.log('Connected to isolated database:', mongoose.connection.name);
 
     for (const tier of tiers) {
       await SubscriptionTierConfig.findOneAndUpdate(

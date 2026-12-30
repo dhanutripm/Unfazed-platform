@@ -26,6 +26,7 @@ const EMPTY_AVAILABILITY = {
 
 const EMPTY_BOOKING = {
   client_id: '',
+  clientPackage_id: '',
   startsAt: '',
   duration: 60,
   type: 'Individual Therapy Session'
@@ -108,6 +109,9 @@ export default function Schedule() {
   const [availability, setAvailability] = useState(EMPTY_AVAILABILITY);
 
   const [booking, setBooking] = useState(EMPTY_BOOKING);
+  const [clientPackages, setClientPackages] = useState([]);
+  const [packagesLoading, setPackagesLoading] = useState(false);
+  const [cancellingSessionId, setCancellingSessionId] = useState('');
   const [override, setOverride] = useState(EMPTY_OVERRIDE);
   const [blockedSlot, setBlockedSlot] = useState(EMPTY_BLOCKED_SLOT);
 
@@ -167,6 +171,52 @@ export default function Schedule() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    let active = true;
+
+    if (!booking.client_id) {
+      setClientPackages([]);
+      setBooking(previous => ({
+        ...previous,
+        clientPackage_id: ''
+      }));
+
+      return () => {
+        active = false;
+      };
+    }
+
+    const loadClientPackages = async () => {
+      setPackagesLoading(true);
+
+      try {
+        const response = await api.get('/client-packages', {
+          params: { client_id: booking.client_id }
+        });
+
+        if (active) {
+          setClientPackages(getArray(response, 'clientPackages'));
+        }
+      } catch (err) {
+        if (active) {
+          setClientPackages([]);
+          setError(
+            err.response?.data?.message ||
+            'Could not load this client’s available packages.'
+          );
+        }
+      } finally {
+        if (active) setPackagesLoading(false);
+      }
+    };
+
+    loadClientPackages();
+
+    return () => {
+      active = false;
+    };
+  }, [booking.client_id]);
 
   useEffect(() => {
     loadData();
@@ -569,10 +619,17 @@ export default function Schedule() {
         client_id: booking.client_id,
         startsAt: booking.startsAt,
         duration: Number(booking.duration),
-        type: booking.type
+        type: booking.type,
+        ...(booking.clientPackage_id
+          ? { clientPackage_id: booking.clientPackage_id }
+          : {})
       });
 
-      setMessage('Appointment booked successfully!');
+      setMessage(
+        booking.clientPackage_id
+          ? 'Appointment booked successfully using a package credit!'
+          : 'Appointment booked successfully!'
+      );
       setBooking(EMPTY_BOOKING);
 
       await loadData();
@@ -583,6 +640,43 @@ export default function Schedule() {
       );
     } finally {
       setBookingSaving(false);
+    }
+  };
+
+  // CANCEL APPOINTMENT AND RESTORE PACKAGE CREDIT
+
+  const cancelAppointment = async session => {
+    const confirmed = window.confirm(
+      'Are you sure you want to cancel this appointment? Any eligible package credit will be restored.'
+    );
+
+    if (!confirmed) return;
+
+    setCancellingSessionId(session._id);
+    setMessage('');
+    setError('');
+
+    try {
+      const response = await api.patch(
+        `/sessions/${session._id}/cancel`
+      );
+
+      const data = getResponseData(response);
+
+      setMessage(
+        data.creditRestored
+          ? 'Appointment cancelled. The package credit has been restored.'
+          : 'Appointment cancelled successfully.'
+      );
+
+      await loadData();
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+        'Could not cancel this appointment. Please try again.'
+      );
+    } finally {
+      setCancellingSessionId('');
     }
   };
 
@@ -672,7 +766,8 @@ export default function Schedule() {
                     onChange={event =>
                       setBooking(previous => ({
                         ...previous,
-                        client_id: event.target.value
+                        client_id: event.target.value,
+                        clientPackage_id: ''
                       }))
                     }
                   >
@@ -684,6 +779,49 @@ export default function Schedule() {
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div className="form-group">
+                  <label>Package (Optional)</label>
+                  <select
+                    value={booking.clientPackage_id}
+                    disabled={!booking.client_id || packagesLoading}
+                    onChange={event =>
+                      setBooking(previous => ({
+                        ...previous,
+                        clientPackage_id: event.target.value
+                      }))
+                    }
+                  >
+                    <option value="">
+                      {packagesLoading
+                        ? 'Loading packages...'
+                        : 'Book without a package'}
+                    </option>
+
+                    {clientPackages.map(clientPackage => (
+                      <option
+                        key={clientPackage._id}
+                        value={clientPackage._id}
+                      >
+                        {clientPackage.package_id?.name || 'Session Package'}
+                        {' — '}
+                        {clientPackage.remainingSessions} credit(s) remaining
+                      </option>
+                    ))}
+                  </select>
+
+                  {booking.clientPackage_id && (
+                    <small>
+                      One credit will be used for this appointment.
+                    </small>
+                  )}
+
+                  {booking.client_id &&
+                    !packagesLoading &&
+                    clientPackages.length === 0 && (
+                      <small>No active packages with available credits.</small>
+                    )}
                 </div>
 
                 <div className="form-group">
@@ -1146,11 +1284,31 @@ export default function Schedule() {
                         <p>
                           {session.type || 'Therapy Session'}
                         </p>
+
+                        {session.packageCreditUsed && (
+                          <span className="package-credit-label">
+                            <span className="package-credit-dot" />
+                            Package credit used
+                          </span>
+                        )}
                       </div>
 
                       <div className="session-details">
                         <span>{formatDate(session.startsAt)}</span>
                         <span>{session.duration || 60} minutes</span>
+
+                        {String(session.status || '').toLowerCase() === 'booked' && (
+                          <button
+                            type="button"
+                            className="session-cancel-button"
+                            disabled={cancellingSessionId === session._id}
+                            onClick={() => cancelAppointment(session)}
+                          >
+                            {cancellingSessionId === session._id
+                              ? 'Cancelling...'
+                              : 'Cancel Appointment'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1180,6 +1338,13 @@ export default function Schedule() {
                         <p>
                           {session.type || 'Therapy Session'}
                         </p>
+
+                        {session.packageCreditUsed && (
+                          <span className="package-credit-label">
+                            <span className="package-credit-dot" />
+                            Package credit used
+                          </span>
+                        )}
                       </div>
 
                       <div className="session-details">

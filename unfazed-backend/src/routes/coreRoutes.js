@@ -47,7 +47,9 @@ r.post('/public/intake/:token', c.submitPublicIntake);
 // ==========================================
 
 r.get('/sessions', protect, c.getSessions);
+r.get('/client-packages', protect, c.listClientPackages);
 r.post('/sessions', protect, c.bookSession);
+r.patch('/sessions/:id/cancel', protect, c.cancelSession);
 
 // ==========================================
 // AVAILABILITY
@@ -69,6 +71,11 @@ r.post('/notes', protect, c.createNote);
 
 r.get('/payments', protect, c.listPayments);
 r.post('/payments', protect, c.createPayment);
+r.post('/payments/demo', protect, c.createDemoPayment);
+r.post('/payments/demo/:id/retry-fulfilment', protect, c.retryDemoPaymentFulfilment);
+
+r.post('/payments/razorpay/order', protect, c.createRazorpayPaymentOrder);
+r.post('/payments/razorpay/verify', protect, c.verifyRazorpayPayment);
 
 // Mark a pending payment as paid
 r.patch('/payments/:id/mark-paid', protect, c.markPaymentPaid);
@@ -81,6 +88,8 @@ r.get('/payments/:id/invoice', protect, c.invoice);
 
 r.get('/packages', protect, c.listPackages);
 r.post('/packages', protect, c.createPackage);
+r.patch('/packages/:id', protect, c.updatePackage);
+r.patch('/packages/:id/deactivate', protect, c.deactivatePackage);
 
 // ==========================================
 // LEADS

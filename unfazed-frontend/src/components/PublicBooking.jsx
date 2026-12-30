@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../api/axiosInstance';
 
 function addDays(dateString, days) {
@@ -122,7 +123,81 @@ function getOverrideDate(override) {
   return String(override.date).slice(0, 10);
 }
 
+
+function loadRazorpayScript() {
+  return new Promise((resolve, reject) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+
+    const existing = document.querySelector(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+
+    if (existing) {
+      if (existing.dataset.loaded === 'true') {
+        resolve(true);
+        return;
+      }
+
+      existing.addEventListener('load', () => resolve(true), { once: true });
+      existing.addEventListener(
+        'error',
+        () => reject(new Error('Unable to load Razorpay Checkout.')),
+        { once: true }
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+
+    script.onload = () => {
+      script.dataset.loaded = 'true';
+      resolve(true);
+    };
+
+    script.onerror = () => {
+      reject(new Error('Unable to load Razorpay Checkout.'));
+    };
+
+    document.body.appendChild(script);
+  });
+}
+
+function openRazorpayCheckout(options) {
+  return new Promise((resolve, reject) => {
+    const checkout = new window.Razorpay({
+      ...options,
+      handler: resolve,
+      modal: {
+        ondismiss: () => {
+          reject(
+            new Error(
+              'Payment window closed. Your appointment has not been confirmed.'
+            )
+          );
+        }
+      }
+    });
+
+    checkout.on('payment.failed', (response) => {
+      reject(
+        new Error(
+          response.error?.description ||
+          'Payment failed. Please try again.'
+        )
+      );
+    });
+
+    checkout.open();
+  });
+}
+
 export default function PublicBooking({ slug }) {
+  const navigate = useNavigate();
   const [availability, setAvailability] = useState(null);
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedDuration, setSelectedDuration] = useState(60);
@@ -325,43 +400,150 @@ export default function PublicBooking({ slug }) {
     setSubmitting(true);
 
     try {
-      const response = await api.post(
-        `/therapists/public/${slug}/book`,
+      // Step 1: Register the client and check intake completion.
+      const registration = await api.post(
+        `/therapists/public/${slug}/intake-registration`,
         {
-          ...form,
-          startsAt: selectedSlot,
-          duration: Number(selectedDuration),
+          name: form.name,
+          email: form.email,
+          phone: form.phone
         }
       );
 
-      setMessage(
-        response.data?.message ||
-        'Your appointment has been booked successfully.'
+      if (!registration.data?.intakeComplete) {
+        const token = registration.data?.token;
+
+        if (!token) {
+          throw new Error('Unable to create your intake form. Please try again.');
+        }
+
+        navigate(
+          `/intake/${token}?therapist=${encodeURIComponent(slug)}`
+        );
+        return;
+      }
+
+      // Step 2: Ask the backend to reserve the slot and create a Razorpay order.
+      const orderResponse = await api.post(
+        `/therapists/public/${slug}/checkout`,
+        {
+          name: form.name,
+          email: form.email,
+          phone: form.phone,
+          startsAt: selectedSlot,
+          duration: Number(selectedDuration),
+          consent: form.consent
+        }
       );
+
+      const order = orderResponse.data;
+
+      if (
+        !order?.keyId ||
+        !order?.orderId ||
+        !order?.paymentId ||
+        !order?.publicToken
+      ) {
+        throw new Error('The payment order response is incomplete.');
+      }
+
+      // Step 3: Load Razorpay Checkout.
+      await loadRazorpayScript();
+
+      // Step 4: Open the payment window.
+      const razorpayResponse = await openRazorpayCheckout({
+        key: order.keyId,
+        amount: order.amount,
+        currency: order.currency,
+        name: 'Unfazed',
+        description: `${selectedDuration}-minute therapy session`,
+        order_id: order.orderId,
+        prefill: {
+          name: form.name,
+          email: form.email,
+          contact: form.phone
+        },
+        notes: {
+          therapistSlug: slug,
+          internalPaymentId: order.paymentId
+        },
+        theme: {
+          color: '#343039'
+        }
+      });
+
+      // Step 5: Verify payment with our backend.
+      const verification = await api.post(
+        `/therapists/public/${slug}/checkout/verify`,
+        {
+          paymentId: razorpayResponse.razorpay_payment_id,
+          orderId: razorpayResponse.razorpay_order_id,
+          signature: razorpayResponse.razorpay_signature,
+          internalPaymentId: order.paymentId,
+          publicToken: order.publicToken
+        }
+      );
+
+      const result = verification.data;
+
+      if (result?.fulfilmentStatus === 'fulfilled') {
+        setMessage(
+          'Payment successful! Your appointment has been confirmed.'
+        );
+
+        setForm({
+          name: '',
+          email: '',
+          phone: '',
+          consent: false
+        });
+      } else if (result?.fulfilmentStatus === 'requires_recovery') {
+        setMessage(
+          'Your payment was received, but the appointment needs manual confirmation. Please contact your therapist with your payment details.'
+        );
+      } else {
+        throw new Error(
+          'Payment was received, but appointment confirmation is pending. Please contact your therapist.'
+        );
+      }
 
       setSelectedSlot('');
 
-      // Refresh availability so the newly booked slot disappears.
-      const from = selectedDate;
-      const to = addDays(selectedDate, 44);
-
+      // Refresh availability after payment verification.
       const refreshed = await api.get(
         `/therapists/public/${slug}/availability`,
-        { params: { from, to } }
+        {
+          params: {
+            from: selectedDate,
+            to: addDays(selectedDate, 44)
+          }
+        }
       );
 
       setAvailability(refreshed.data);
-      setForm({
-        name: '',
-        email: '',
-        phone: '',
-        consent: false,
-      });
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        'Unable to complete the booking. Please choose another slot and try again.'
+        err.message ||
+        'Unable to complete your booking. Please try again.'
       );
+
+      // Refresh availability after an interrupted checkout as well.
+      try {
+        const refreshed = await api.get(
+          `/therapists/public/${slug}/availability`,
+          {
+            params: {
+              from: selectedDate,
+              to: addDays(selectedDate, 44)
+            }
+          }
+        );
+
+        setAvailability(refreshed.data);
+      } catch {
+        // Preserve the original checkout error.
+      }
     } finally {
       setSubmitting(false);
     }
@@ -548,7 +730,7 @@ export default function PublicBooking({ slug }) {
 
         <div className="booking-actions">
           <button type="submit" disabled={submitting || !selectedSlot}>
-            {submitting ? 'Booking…' : 'Confirm Appointment'}
+            {submitting ? 'Processing…' : 'Continue to Payment'}
           </button>
         </div>
       </form>
