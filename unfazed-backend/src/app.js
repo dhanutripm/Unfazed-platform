@@ -226,7 +226,13 @@ if (fs.existsSync(frontendDist)) {
         `${req.protocol}://${req.get('host')}`
       ).replace(/\/+$/, '');
 
-      const pageUrl = `${baseUrl}${req.path === '/' ? '' : req.path}`;
+      const isSharedNotesPage =
+        /^\/shared-notes\/[a-f0-9]{64}$/i.test(req.path);
+
+      // Keep bearer tokens out of generated page metadata.
+      const pageUrl = isSharedNotesPage
+        ? `${baseUrl}/shared-notes`
+        : `${baseUrl}${req.path === '/' ? '' : req.path}`;
 
       const title = 'Unfazed | Break the cycle';
 
@@ -255,6 +261,12 @@ if (fs.existsSync(frontendDist)) {
 
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (isSharedNotesPage) {
+        res.setHeader('Cache-Control', 'no-store, private');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+      }
 
       return res.send(html);
     } catch (error) {

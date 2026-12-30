@@ -93,6 +93,13 @@ const schema = new mongoose.Schema(
       default: null
     },
 
+    // Separate access token for the client's shared clinical notes.
+    sharedNotesTokenHash: {
+      type: String,
+      default: null,
+      select: false
+    },
+
     intakeSubmittedAt: {
       type: Date,
       default: null

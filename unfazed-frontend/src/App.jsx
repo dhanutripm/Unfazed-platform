@@ -22,6 +22,7 @@ import Subscription from './pages/Subscription';
 import Notes from './pages/Notes';
 import Chat from './pages/Chat';
 import PublicChat from './pages/PublicChat';
+import SharedNotes from './pages/SharedNotes';
 
 import Dashboard, {
   Shell,
@@ -174,6 +175,12 @@ export default function App() {
                 <Profile />
               </Guard>
             }
+          />
+
+          {/* Public shared clinical notes */}
+          <Route
+            path="/shared-notes/:token"
+            element={<SharedNotes />}
           />
 
           {/* Public client chat invitation */}

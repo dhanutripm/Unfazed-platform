@@ -1560,31 +1560,346 @@ export const getAvailability = async (req, res) => {
 // CLINICAL NOTES
 // ==========================================
 
-export const createNote = async (req, res) => {
-  const n = await SessionNote.create({
-    ...req.body,
-    therapist_id: req.therapist._id
-  });
+const hashSharedNotesToken = token =>
+  createHash('sha256').update(token).digest('hex');
 
-  res.status(201).json(n);
+export const createSharedNotesLink = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        message: 'Invalid client ID.'
+      });
+    }
+
+    const client = await Client.findOne({
+      _id: req.params.id,
+      therapist_id: req.therapist._id
+    });
+
+    if (!client) {
+      return res.status(404).json({
+        message: 'Client not found.'
+      });
+    }
+
+    // Generating a new token revokes any previously generated link.
+    const token = randomBytes(32).toString('hex');
+
+    client.sharedNotesTokenHash = hashSharedNotesToken(token);
+    await client.save();
+
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+
+    return res.status(201).json({
+      message: 'Shared-notes access link generated successfully.',
+      token
+    });
+  } catch (error) {
+    console.error('Create shared-notes link error:', error);
+
+    return res.status(500).json({
+      message: 'Could not generate the shared-notes link.'
+    });
+  }
+};
+
+export const createNote = async (req, res) => {
+  try {
+    const {
+      client_id,
+      session_id,
+      type = 'private',
+      format = 'freeform',
+      content = '',
+      contentJson = null,
+      structured = null
+    } = req.body || {};
+
+    if (!mongoose.isValidObjectId(client_id)) {
+      return res.status(400).json({
+        message: 'Please select a valid client.'
+      });
+    }
+
+    if (!['private', 'shared'].includes(type)) {
+      return res.status(400).json({
+        message: 'Note visibility must be private or shared.'
+      });
+    }
+
+    if (!['freeform', 'SOAP', 'DAP'].includes(format)) {
+      return res.status(400).json({
+        message: 'Unsupported clinical note format.'
+      });
+    }
+
+    if (
+      typeof content !== 'string' ||
+      content.length > 100000 ||
+      (contentJson !== null &&
+        (typeof contentJson !== 'object' || Array.isArray(contentJson))) ||
+      (structured !== null &&
+        (typeof structured !== 'object' || Array.isArray(structured)))
+    ) {
+      return res.status(400).json({
+        message: 'Invalid clinical note content.'
+      });
+    }
+
+    if (format === 'freeform') {
+      if (structured !== null || !content.trim()) {
+        return res.status(400).json({
+          message: 'Freeform notes require text content and cannot contain structured fields.'
+        });
+      }
+    } else {
+      const allowedFields = format === 'SOAP'
+        ? ['subjective', 'objective', 'assessment', 'plan']
+        : ['data', 'assessment', 'plan'];
+
+      if (contentJson !== null || !structured || Object.keys(structured).some(
+        key => !allowedFields.includes(key)
+      )) {
+        return res.status(400).json({
+          message: `Invalid ${format} note structure.`
+        });
+      }
+
+      const invalidField = Object.entries(structured).some(
+        ([key, value]) =>
+          !allowedFields.includes(key) ||
+          typeof value !== 'string' ||
+          value.length > 20000
+      );
+
+      const hasContent = allowedFields.some(
+        field => typeof structured[field] === 'string' &&
+          structured[field].trim().length > 0
+      );
+
+      if (invalidField || !hasContent) {
+        return res.status(400).json({
+          message: `Please provide valid content in at least one ${format} field.`
+        });
+      }
+    }
+
+    const client = await Client.findOne({
+      _id: client_id,
+      therapist_id: req.therapist._id
+    }).select('_id');
+
+    if (!client) {
+      return res.status(404).json({
+        message: 'Client not found.'
+      });
+    }
+
+    let sessionObjectId = null;
+
+    if (session_id) {
+      if (!mongoose.isValidObjectId(session_id)) {
+        return res.status(400).json({
+          message: 'Invalid session ID.'
+        });
+      }
+
+      const session = await Session.findOne({
+        _id: session_id,
+        therapist_id: req.therapist._id,
+        client_id: client._id
+      }).select('_id');
+
+      if (!session) {
+        return res.status(400).json({
+          message: 'The selected session does not belong to this client.'
+        });
+      }
+
+      sessionObjectId = session._id;
+    }
+
+    const note = await SessionNote.create({
+      therapist_id: req.therapist._id,
+      client_id: client._id,
+      session_id: sessionObjectId,
+      type,
+      format,
+      content: content.trim(),
+      contentJson,
+      structured
+    });
+
+    return res.status(201).json(note);
+  } catch (error) {
+    console.error('Create clinical note error:', error);
+
+    return res.status(500).json({
+      message: 'Could not save the clinical note.'
+    });
+  }
 };
 
 export const listNotes = async (req, res) => {
-  res.json(
-    await SessionNote.find({
-      therapist_id: req.therapist._id
-    })
-  );
+  const notes = await SessionNote.find({
+    therapist_id: req.therapist._id
+  }).sort({ createdAt: -1 });
+
+  // This endpoint is therapist-authenticated and intentionally includes
+  // both private and shared notes belonging to that therapist.
+  res.json(notes);
 };
 
-export const sharedNotes = async (req, res) => {
-  res.json(
-    await SessionNote.find({
-      therapist_id: req.params.therapistId,
-      client_id: req.params.clientId,
+export const getPublicSharedNotes = async (req, res) => {
+  try {
+    const token = req.params.token;
+
+    if (
+      typeof token !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(token)
+    ) {
+      return res.status(404).json({
+        message: 'This shared-notes link is invalid or has been revoked.'
+      });
+    }
+
+    const client = await Client.findOne({
+      sharedNotesTokenHash: hashSharedNotesToken(token)
+    }).select('+sharedNotesTokenHash _id therapist_id name');
+
+    if (!client) {
+      return res.status(404).json({
+        message: 'This shared-notes link is invalid or has been revoked.'
+      });
+    }
+
+    // The database query itself excludes private notes.
+    const notes = await SessionNote.find({
+      therapist_id: client.therapist_id,
+      client_id: client._id,
       type: 'shared'
-    }).select('content format createdAt')
-  );
+    })
+      .select('_id content contentJson format structured createdAt updatedAt')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // Sanitize rich text instead of exposing arbitrary stored Mixed data.
+    const allowedNodes = new Set([
+      'doc', 'paragraph', 'text', 'heading',
+      'bulletList', 'orderedList', 'listItem',
+      'blockquote', 'hardBreak', 'horizontalRule', 'codeBlock'
+    ]);
+    const allowedMarks = new Set(['bold', 'italic', 'strike', 'code']);
+
+    const sanitizeTipTapNode = (node, depth = 0, budget = { count: 0 }) => {
+      if (
+        !node ||
+        typeof node !== 'object' ||
+        Array.isArray(node) ||
+        depth > 20 ||
+        budget.count >= 5000 ||
+        !allowedNodes.has(node.type)
+      ) {
+        return null;
+      }
+
+      budget.count += 1;
+
+      if (node.type === 'text' && typeof node.text !== 'string') {
+        return null;
+      }
+
+      const safeNode = { type: node.type };
+
+      if (node.type === 'text') {
+        safeNode.text = node.text.slice(0, 100000);
+      }
+
+      if (node.type === 'heading') {
+        const level = Number(node.attrs?.level);
+        safeNode.attrs = {
+          level: Number.isInteger(level) && level >= 1 && level <= 3
+            ? level
+            : 1
+        };
+      }
+
+      if (Array.isArray(node.marks)) {
+        const marks = node.marks
+          .filter(mark =>
+            mark &&
+            typeof mark === 'object' &&
+            allowedMarks.has(mark.type)
+          )
+          .map(mark => ({ type: mark.type }));
+
+        if (marks.length) safeNode.marks = marks;
+      }
+
+      if (Array.isArray(node.content)) {
+        safeNode.content = node.content
+          .map(child => sanitizeTipTapNode(child, depth + 1, budget))
+          .filter(Boolean);
+      }
+
+      return safeNode;
+    };
+
+    const structuredFields = {
+      SOAP: ['subjective', 'objective', 'assessment', 'plan'],
+      DAP: ['data', 'assessment', 'plan']
+    };
+
+    const safeNotes = notes.map(note => {
+      const format = ['freeform', 'SOAP', 'DAP'].includes(note.format)
+        ? note.format
+        : 'freeform';
+
+      let safeStructured = null;
+      if (format === 'SOAP' || format === 'DAP') {
+        safeStructured = {};
+        for (const field of structuredFields[format]) {
+          const value = note.structured?.[field];
+          if (typeof value === 'string') {
+            safeStructured[field] = value.slice(0, 20000);
+          }
+        }
+      }
+
+      const safeContentJson = format === 'freeform' && note.contentJson
+        ? sanitizeTipTapNode(note.contentJson)
+        : null;
+
+      return {
+        id: String(note._id),
+        content: typeof note.content === 'string'
+          ? note.content.slice(0, 100000)
+          : '',
+        contentJson: safeContentJson,
+        format,
+        structured: safeStructured,
+        createdAt: note.createdAt,
+        updatedAt: note.updatedAt
+      };
+    });
+
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+
+    return res.json({
+      clientName: client.name,
+      notes: safeNotes
+    });
+  } catch (error) {
+    console.error('Get public shared notes error:', error);
+
+    return res.status(500).json({
+      message: 'Could not load shared clinical notes.'
+    });
+  }
 };
 
 // ==========================================

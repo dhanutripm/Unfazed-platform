@@ -28,6 +28,7 @@ r.get('/clients', protect, c.listClients);
 r.get('/clients/:id/profile', protect, c.getClientProfile);
 r.post('/clients', protect, c.createClient);
 r.patch('/clients/:id', protect, c.updateClient);
+r.post('/clients/:id/shared-notes-link', protect, c.createSharedNotesLink);
 
 // ==========================================
 // CLIENT INTAKE LINKS
@@ -101,6 +102,6 @@ r.post('/leads/:therapistId', c.createLead);
 // SHARED NOTES
 // ==========================================
 
-r.get('/shared-notes/:therapistId/:clientId', c.sharedNotes);
+r.get('/public/shared-notes/:token', c.getPublicSharedNotes);
 
 export default r;

@@ -1,0 +1,238 @@
+.shared-notes-page {
+  min-height: 100vh;
+  background: #f5f8f5;
+  color: #304638;
+  padding: 0 24px 50px;
+}
+
+.shared-notes-header {
+  max-width: 950px;
+  margin: 0 auto;
+  min-height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #e3ebe4;
+}
+
+.shared-notes-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #42674b;
+  font-size: 19px;
+}
+
+.shared-notes-brand span {
+  font-size: 25px;
+}
+
+.shared-notes-label,
+.shared-notes-eyebrow {
+  color: #84968a;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+}
+
+.shared-notes-main {
+  max-width: 850px;
+  margin: 0 auto;
+  padding-top: 48px;
+}
+
+.shared-notes-intro {
+  margin-bottom: 28px;
+}
+
+.shared-notes-intro h1 {
+  margin: 8px 0;
+  color: #2e4937;
+  font-size: 31px;
+}
+
+.shared-notes-intro > p:not(.shared-notes-eyebrow) {
+  color: #849187;
+  font-size: 14px;
+}
+
+.shared-notes-count {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 6px 11px;
+  border-radius: 20px;
+  background: #e8f0e9;
+  color: #55745d;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.shared-note-card,
+.shared-notes-empty,
+.shared-notes-state {
+  background: #fff;
+  border: 1px solid #e5ece5;
+  border-radius: 14px;
+  padding: 24px;
+}
+
+.shared-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+}
+
+.shared-note-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 15px;
+  border-bottom: 1px solid #edf1ed;
+  padding-bottom: 17px;
+  margin-bottom: 18px;
+}
+
+.shared-note-format {
+  color: #64826a;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.shared-note-header h2 {
+  margin: 6px 0 0;
+  color: #36523e;
+  font-size: 16px;
+}
+
+.shared-note-header time {
+  color: #89968d;
+  font-size: 11px;
+}
+
+.shared-note-text,
+.shared-note-sections p,
+.shared-note-rich-content {
+  color: #58685d;
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.shared-note-text {
+  white-space: pre-wrap;
+}
+
+.shared-note-sections section {
+  margin-bottom: 18px;
+}
+
+.shared-note-sections section:last-child {
+  margin-bottom: 0;
+}
+
+.shared-note-sections h3 {
+  color: #47674f;
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+
+.shared-note-sections p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.shared-note-rich-content p {
+  margin: 0 0 12px;
+}
+
+.shared-note-rich-content ul,
+.shared-note-rich-content ol {
+  padding-left: 24px;
+}
+
+.shared-note-rich-content blockquote {
+  border-left: 3px solid #b7cbb9;
+  margin: 12px 0;
+  padding-left: 14px;
+}
+
+.shared-note-rich-content pre {
+  background: #f1f5f1;
+  padding: 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.shared-notes-empty {
+  text-align: center;
+  padding: 45px 20px;
+}
+
+.shared-notes-empty h2 {
+  color: #46634d;
+  font-size: 17px;
+}
+
+.shared-notes-empty p,
+.shared-notes-state p,
+.shared-notes-state small {
+  color: #89968d;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.shared-notes-state {
+  max-width: 520px;
+  margin: 70px auto;
+  text-align: center;
+  padding: 45px 25px;
+}
+
+.shared-notes-state h1 {
+  font-size: 21px;
+  color: #385641;
+}
+
+.shared-notes-mark {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: #e9f1e9;
+  color: #63816a;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 15px;
+  font-size: 20px;
+}
+
+.shared-notes-footer {
+  color: #929e95;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.7;
+  margin-top: 28px;
+}
+
+@media (max-width: 600px) {
+  .shared-notes-page {
+    padding: 0 15px 35px;
+  }
+
+  .shared-notes-main {
+    padding-top: 30px;
+  }
+
+  .shared-note-card {
+    padding: 17px;
+  }
+
+  .shared-note-header {
+    flex-direction: column;
+  }
+
+  .shared-notes-label {
+    font-size: 9px;
+  }
+}

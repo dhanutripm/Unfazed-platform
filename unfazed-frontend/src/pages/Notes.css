@@ -327,3 +327,204 @@
     padding: 17px;
   }
 }
+
+/* Rich text editor */
+.notes-editor {
+  border: 1px solid #dfe8df;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.notes-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 9px;
+  border-bottom: 1px solid #e5ece5;
+  background: #f7faf7;
+}
+
+.notes-editor-toolbar button {
+  border: 1px solid #e0e8e0;
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: white;
+  color: #526b59;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.notes-editor-toolbar button.active {
+  background: #e4eee5;
+  border-color: #8eaa94;
+}
+
+.notes-editor-content .tiptap {
+  min-height: 190px;
+  padding: 15px;
+  outline: none;
+  color: #394d40;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.notes-editor-content .tiptap p {
+  margin: 0 0 10px;
+}
+
+.notes-editor-content .tiptap ul,
+.notes-editor-content .tiptap ol {
+  padding-left: 24px;
+}
+
+.notes-editor-loading {
+  padding: 25px;
+  color: #829087;
+  font-size: 13px;
+}
+
+.notes-structured-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+}
+
+.notes-structured-fields h3 {
+  color: #42634a;
+  font-size: 14px;
+  margin: 0;
+}
+
+.notes-structured-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #526b59;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.notes-structured-fields textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #dfe8df;
+  border-radius: 8px;
+  padding: 12px;
+  resize: vertical;
+  min-height: 90px;
+  color: #394d40;
+  background: #fbfdfb;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.notes-sharing-card {
+  background: #fff;
+  border: 1px solid #e8eee8;
+  border-radius: 14px;
+  padding: 24px;
+  margin-bottom: 24px;
+}
+
+.notes-sharing-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.notes-sharing-controls select {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #dfe8df;
+  border-radius: 8px;
+  padding: 12px;
+  background: #fbfdfb;
+  color: #394d40;
+  font: inherit;
+  font-size: 13px;
+}
+
+.notes-generated-link {
+  margin-top: 18px;
+}
+
+.notes-generated-link label {
+  display: block;
+  margin-bottom: 8px;
+  color: #526b59;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.notes-generated-link > div {
+  display: flex;
+  gap: 9px;
+}
+
+.notes-generated-link input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #dfe8df;
+  border-radius: 8px;
+  padding: 11px;
+  color: #526b59;
+  background: #f8faf8;
+  font-size: 12px;
+}
+
+.notes-sharing-warning {
+  margin: 14px 0 0;
+  color: #9a8061;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.notes-structured-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: #526158;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.notes-structured-preview strong {
+  color: #47674f;
+}
+
+.notes-structured-preview p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .notes-sharing-card {
+    padding: 17px;
+  }
+
+  .notes-sharing-controls,
+  .notes-generated-link > div {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .notes-sharing-controls select {
+    width: 100%;
+  }
+}
+
+/* TipTap rich-text formatting */
+.notes-editor-content .tiptap strong {
+  font-weight: 700 !important;
+}
+
+.notes-editor-content .tiptap em {
+  font-style: italic !important;
+}
+
+.notes-editor-content .tiptap s {
+  text-decoration: line-through !important;
+}
