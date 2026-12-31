@@ -23,6 +23,7 @@ import { createInvoice } from '../services/invoiceService.js';
 import { fulfilPaidPayment } from '../services/paymentFulfilmentService.js';
 import {
   assertCanAddClient,
+  assertFeature,
   getSubscriptionDetails
 } from '../services/entitlementService.js';
 
@@ -1929,6 +1930,12 @@ export const createNote = async (req, res) => {
       });
     }
 
+    // Structured SOAP/DAP templates are a tier-controlled feature.
+    // Freeform rich-text notes remain available on every plan.
+    if (format !== 'freeform') {
+      await assertFeature(req.therapist._id, 'templates');
+    }
+
     if (
       typeof content !== 'string' ||
       content.length > 100000 ||
@@ -2028,10 +2035,17 @@ export const createNote = async (req, res) => {
 
     return res.status(201).json(note);
   } catch (error) {
+    if (error.upgradeRequired) {
+      return res.status(error.status || 403).json({
+        message: error.message,
+        upgradeRequired: true
+      });
+    }
+
     console.error('Create clinical note error:', error);
 
-    return res.status(500).json({
-      message: 'Could not save the clinical note.'
+    return res.status(error.status || 500).json({
+      message: error.message || 'Could not save the clinical note.'
     });
   }
 };

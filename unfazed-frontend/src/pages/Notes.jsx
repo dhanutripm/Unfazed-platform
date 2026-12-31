@@ -3,6 +3,7 @@ import { useEditor, useEditorState, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 
 import api from '../api/axiosInstance';
+import useEntitlement from '../hooks/useEntitlement';
 import { Shell } from './Dashboard';
 import './Notes.css';
 
@@ -194,6 +195,7 @@ function NotePreview({ note }) {
 }
 
 export default function Notes() {
+  const { canAccess, loading: entitlementLoading } = useEntitlement();
   const [clients, setClients] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [notes, setNotes] = useState([]);
@@ -323,6 +325,11 @@ export default function Notes() {
 
     if (!form.client_id) {
       setError('Please select a client.');
+      return;
+    }
+
+    if (form.format !== 'freeform' && !canAccess('templates')) {
+      setError('SOAP and DAP templates are available on Basic and Premium plans. Freeform notes remain available on every plan.');
       return;
     }
 
@@ -599,13 +606,29 @@ export default function Notes() {
 
                 <label>
                   Note Format
-                  <select name="format" value={form.format} onChange={handleChange}>
+                  <select
+                    name="format"
+                    value={form.format}
+                    onChange={handleChange}
+                    disabled={entitlementLoading}
+                  >
                     <option value="freeform">Freeform — Rich text</option>
-                    <option value="SOAP">SOAP</option>
-                    <option value="DAP">DAP</option>
+                    <option value="SOAP" disabled={!canAccess('templates')}>
+                      SOAP{!canAccess('templates') ? ' — Basic/Premium' : ''}
+                    </option>
+                    <option value="DAP" disabled={!canAccess('templates')}>
+                      DAP{!canAccess('templates') ? ' — Basic/Premium' : ''}
+                    </option>
                   </select>
                 </label>
               </div>
+
+              {!entitlementLoading && !canAccess('templates') && (
+                <p className="notes-sharing-info">
+                  SOAP and DAP templates are available on Basic and Premium plans.
+                  You can continue creating freeform rich-text notes on your current plan.
+                </p>
+              )}
 
               {form.format === 'freeform' ? (
                 <div className="notes-content-label">
