@@ -32,9 +32,11 @@ export default function PublicChat() {
   const [sending, setSending] = useState(false);
   const [socketStatus, setSocketStatus] = useState('connecting');
   const [error, setError] = useState('');
+  const [otherTyping, setOtherTyping] = useState(false);
 
   const socketRef = useRef(null);
   const bottomRef = useRef(null);
+  const typingTimerRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -94,6 +96,9 @@ export default function PublicChat() {
           if (!cancelled) {
             setSocketStatus('connected');
             setError('');
+            socket.emit('mark-read', {
+              conversationId: chatSession.conversationId
+            });
           }
         });
 
@@ -129,6 +134,47 @@ export default function PublicChat() {
 
             return [...current, message];
           });
+
+          if (message.senderRole === 'therapist') {
+            socket.emit('mark-read', {
+              conversationId: message.conversation_id
+            });
+          }
+        });
+
+        socket.on('messages-read', event => {
+          if (
+            String(event.conversationId) !==
+            String(chatSession.conversationId) ||
+            event.readerRole !== 'therapist'
+          ) {
+            return;
+          }
+
+          const readIds = new Set(
+            (event.messageIds || []).map(String)
+          );
+
+          setMessages(current =>
+            current.map(message =>
+              readIds.has(String(message._id))
+                ? { ...message, readAt: event.readAt }
+                : message
+            )
+          );
+        });
+
+        socket.on('typing', event => {
+          if (
+            String(event.conversationId) !==
+            String(chatSession.conversationId)
+          ) {
+            return;
+          }
+
+          setOtherTyping(
+            event.role === 'therapist' && Boolean(event.isTyping)
+          );
         });
 
         // Load the existing conversation history.
@@ -169,6 +215,10 @@ export default function PublicChat() {
     return () => {
       cancelled = true;
 
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+      }
+
       if (socket) {
         socket.disconnect();
       }
@@ -182,6 +232,32 @@ export default function PublicChat() {
       behavior: 'smooth'
     });
   }, [messages]);
+
+  const handleDraftChange = event => {
+    const value = event.target.value;
+    setDraft(value);
+
+    const socket = socketRef.current;
+    if (!session?.conversationId || !socket?.connected) return;
+
+    socket.emit('typing', {
+      conversationId: session.conversationId,
+      isTyping: Boolean(value.trim())
+    });
+
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+    }
+
+    if (value.trim()) {
+      typingTimerRef.current = setTimeout(() => {
+        socket.emit('typing', {
+          conversationId: session.conversationId,
+          isTyping: false
+        });
+      }, 1200);
+    }
+  };
 
   const sendMessage = event => {
     event.preventDefault();
@@ -217,6 +293,16 @@ export default function PublicChat() {
         }
 
         setDraft('');
+        setOtherTyping(false);
+
+        if (typingTimerRef.current) {
+          clearTimeout(typingTimerRef.current);
+        }
+
+        socket.emit('typing', {
+          conversationId: session.conversationId,
+          isTyping: false
+        });
 
         if (result.message) {
           setMessages(current => {
@@ -320,6 +406,9 @@ export default function PublicChat() {
                   <div className="public-chat-bubble">
                     <p>{message.text}</p>
                     <time>{formatTime(message.createdAt)}</time>
+                    {own && message.readAt && (
+                      <small className="public-chat-read-receipt">Seen</small>
+                    )}
                   </div>
                 </div>
               );
@@ -329,13 +418,19 @@ export default function PublicChat() {
           <div ref={bottomRef} />
         </div>
 
+        {otherTyping && (
+          <p className="public-chat-typing-indicator">
+            Therapist is typing...
+          </p>
+        )}
+
         <form
           className="public-chat-compose"
           onSubmit={sendMessage}
         >
           <textarea
             value={draft}
-            onChange={event => setDraft(event.target.value)}
+            onChange={handleDraftChange}
             placeholder="Write your message..."
             rows={2}
             maxLength={5000}

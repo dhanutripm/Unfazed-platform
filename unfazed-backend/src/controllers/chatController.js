@@ -1,3 +1,4 @@
+
 import { createHash, randomBytes } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import Conversation from '../models/Conversation.js';
@@ -30,6 +31,7 @@ export const createChatInvitation = async (req, res) => {
     }
 
     const token = randomBytes(32).toString('hex');
+
     const expiresAt = new Date(
       Date.now() + 7 * 24 * 60 * 60 * 1000
     );
@@ -75,7 +77,10 @@ export const createChatInvitation = async (req, res) => {
       ].join('\n')
     });
 
-    if (!result.queued) {
+    const isDevelopment = process.env.NODE_ENV !== 'production';
+
+    // In production, revoke the invitation if email delivery fails.
+    if (!result.queued && !isDevelopment) {
       conversation.invitationTokenHash = null;
       conversation.invitationExpiresAt = null;
       conversation.invitationRevokedAt = new Date();
@@ -87,14 +92,22 @@ export const createChatInvitation = async (req, res) => {
       });
     }
 
-    res.status(201).json({
-      message: 'Chat invitation sent successfully.',
-      expiresAt
+    // In development, return the link so it can be tested manually.
+    return res.status(201).json({
+      message: result.queued
+        ? 'Chat invitation sent successfully.'
+        : 'Development invitation link generated. Email was not sent.',
+      expiresAt,
+      ...(isDevelopment ? { invitationUrl } : {})
     });
   } catch (error) {
     console.error('Create chat invitation error:', error);
 
-    res.status(500).json({
+    if (res.headersSent) {
+      return;
+    }
+
+    return res.status(500).json({
       message: 'Could not create the chat invitation.'
     });
   }
@@ -110,11 +123,11 @@ export const listConversations = async (req, res) => {
       .populate('client_id', 'name email')
       .sort({ lastMessageAt: -1, updatedAt: -1 });
 
-    res.json(conversations);
+    return res.json(conversations);
   } catch (error) {
     console.error('List conversations error:', error);
 
-    res.status(500).json({
+    return res.status(500).json({
       message: 'Could not load conversations.'
     });
   }
@@ -154,7 +167,7 @@ export const exchangeChatInvitation = async (req, res) => {
 
     res.set('Cache-Control', 'no-store');
 
-    res.json({
+    return res.json({
       chatToken,
       conversationId: conversation._id,
       clientName: conversation.client_id.name,
@@ -164,7 +177,7 @@ export const exchangeChatInvitation = async (req, res) => {
   } catch (error) {
     console.error('Exchange chat invitation error:', error);
 
-    res.status(500).json({
+    return res.status(500).json({
       message: 'Could not start the private chat session.'
     });
   }
@@ -188,7 +201,7 @@ export const getPublicChatInvitation = async (req, res) => {
       });
     }
 
-    res.json({
+    return res.json({
       conversationId: conversation._id,
       clientName: conversation.client_id.name,
       therapistName: conversation.therapist_id.name,
@@ -197,7 +210,7 @@ export const getPublicChatInvitation = async (req, res) => {
   } catch (error) {
     console.error('Verify chat invitation error:', error);
 
-    res.status(500).json({
+    return res.status(500).json({
       message: 'Could not verify the chat invitation.'
     });
   }
@@ -224,11 +237,11 @@ export const getConversationMessages = async (req, res) => {
       .sort({ createdAt: 1 })
       .limit(200);
 
-    res.json(messages);
+    return res.json(messages);
   } catch (error) {
     console.error('Get conversation messages error:', error);
 
-    res.status(500).json({
+    return res.status(500).json({
       message: 'Could not load messages.'
     });
   }
@@ -287,11 +300,12 @@ export const getPublicConversationMessages = async (req, res) => {
       .limit(200);
 
     res.set('Cache-Control', 'no-store');
-    res.json(messages);
+
+    return res.json(messages);
   } catch (error) {
     console.error('Get public chat messages error:', error);
 
-    res.status(401).json({
+    return res.status(401).json({
       message: 'Invalid or expired chat session.'
     });
   }
@@ -318,13 +332,13 @@ export const revokeChatInvitation = async (req, res) => {
 
     await conversation.save();
 
-    res.json({
+    return res.json({
       message: 'Chat invitation revoked successfully.'
     });
   } catch (error) {
     console.error('Revoke chat invitation error:', error);
 
-    res.status(500).json({
+    return res.status(500).json({
       message: 'Could not revoke the chat invitation.'
     });
   }

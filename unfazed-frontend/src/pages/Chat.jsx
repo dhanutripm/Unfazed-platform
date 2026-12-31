@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import api from '../api/axiosInstance';
@@ -36,9 +37,11 @@ export default function Chat() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [socketStatus, setSocketStatus] = useState('connecting');
+  const [otherTyping, setOtherTyping] = useState(false);
 
   const socketRef = useRef(null);
   const bottomRef = useRef(null);
+  const typingTimerRef = useRef(null);
   const selectedIdRef = useRef(null);
   selectedIdRef.current = selected?._id || null;
 
@@ -136,9 +139,52 @@ export default function Chat() {
 
         return [...current, message];
       });
+
+      if (message.senderRole === 'client') {
+        socket.emit('mark-read', {
+          conversationId: message.conversation_id
+        });
+      }
+    });
+
+    socket.on('messages-read', event => {
+      if (
+        String(event.conversationId) !==
+        String(selectedIdRef.current) ||
+        event.readerRole !== 'client'
+      ) {
+        return;
+      }
+
+      const readIds = new Set(event.messageIds || []);
+
+      setMessages(current =>
+        current.map(message =>
+          readIds.has(String(message._id))
+            ? { ...message, readAt: event.readAt }
+            : message
+        )
+      );
+    });
+
+    socket.on('typing', event => {
+      if (
+        String(event.conversationId) !==
+        String(selectedIdRef.current)
+      ) {
+        return;
+      }
+
+      setOtherTyping(
+        event.role === 'client' && Boolean(event.isTyping)
+      );
     });
 
     return () => {
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+      }
+
       socket.disconnect();
       socketRef.current = null;
     };
@@ -171,9 +217,16 @@ export default function Chat() {
           result => {
             if (result && !result.success) {
               setError(result.message || 'Could not join this conversation.');
+              return;
             }
+
+            socketRef.current?.emit('mark-read', {
+              conversationId: selected._id
+            });
           }
         );
+
+        setOtherTyping(false);
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -196,6 +249,32 @@ export default function Chat() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  const handleDraftChange = event => {
+    const value = event.target.value;
+    setDraft(value);
+
+    const socket = socketRef.current;
+    if (!selected?._id || !socket?.connected) return;
+
+    socket.emit('typing', {
+      conversationId: selected._id,
+      isTyping: Boolean(value.trim())
+    });
+
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+    }
+
+    if (value.trim()) {
+      typingTimerRef.current = setTimeout(() => {
+        socket.emit('typing', {
+          conversationId: selected._id,
+          isTyping: false
+        });
+      }, 1200);
+    }
+  };
 
   const sendInvitation = async event => {
     event.preventDefault();
@@ -257,6 +336,12 @@ export default function Chat() {
         }
 
         setDraft('');
+        setOtherTyping(false);
+
+        socket.emit('typing', {
+          conversationId: selected._id,
+          isTyping: false
+        });
       }
     );
   };
@@ -458,6 +543,9 @@ export default function Chat() {
                           <div className="chat-bubble">
                             <p>{message.text}</p>
                             <time>{formatTime(message.createdAt)}</time>
+                            {own && message.readAt && (
+                              <small className="chat-read-receipt">Seen</small>
+                            )}
                           </div>
                         </div>
                       );
@@ -467,10 +555,14 @@ export default function Chat() {
                   <div ref={bottomRef} />
                 </div>
 
+                {otherTyping && (
+                  <p className="chat-typing-indicator">Client is typing...</p>
+                )}
+
                 <form className="chat-compose" onSubmit={sendMessage}>
                   <textarea
                     value={draft}
-                    onChange={event => setDraft(event.target.value)}
+                    onChange={handleDraftChange}
                     placeholder="Write a thoughtful message..."
                     maxLength={5000}
                     rows={2}

@@ -546,3 +546,32 @@
     align-self: flex-start;
   }
 }
+
+
+/* Session completion */
+
+.schedule-page .session-complete-button {
+  padding: 7px 12px;
+  border: 1px solid #8bb59a;
+  border-radius: 7px;
+  background: #edf6ee;
+  color: #315f43;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.schedule-page .session-complete-button:hover:not(:disabled) {
+  background: #dcefe0;
+}
+
+.schedule-page .session-complete-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.schedule-page .session-completed-label {
+  color: #315f43;
+  font-size: 12px;
+  font-weight: 700;
+}

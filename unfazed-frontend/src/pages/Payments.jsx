@@ -359,6 +359,30 @@ export default function Payments() {
     }
   };
 
+  const handleRetryPaymentConfirmation = async paymentId => {
+    try {
+      setUpdatingPayment(paymentId);
+      setError('');
+      setMessage('');
+
+      const response = await api.patch(
+        `/payments/${paymentId}/retry-confirmation`
+      );
+
+      setMessage(
+        response.data.message || 'Payment confirmation email sent.'
+      );
+      await loadData();
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+        'Could not retry the payment confirmation email.'
+      );
+    } finally {
+      setUpdatingPayment('');
+    }
+  };
+
   // Download invoice
   const handleInvoice = async payment => {
     try {
@@ -984,6 +1008,18 @@ export default function Payments() {
                               <span className="payment-paid-label">
                                 <span>✓</span> Paid
                               </span>
+                              {payment.gateway === 'manual' &&
+                                payment.paymentConfirmationStatus === 'pending' && (
+                                  <button
+                                    className="payment-invoice-btn"
+                                    onClick={() => handleRetryPaymentConfirmation(payment._id)}
+                                    disabled={updatingPayment === payment._id}
+                                  >
+                                    {updatingPayment === payment._id
+                                      ? 'Sending...'
+                                      : 'Retry Confirmation Email'}
+                                  </button>
+                                )}
                               {payment.gateway === 'demo' &&
                                 payment.purpose === 'package' && (
                                   <button

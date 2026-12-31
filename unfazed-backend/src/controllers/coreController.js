@@ -1532,6 +1532,300 @@ export const cancelSession = async (req, res) => {
   }
 };
 
+
+
+const NOTIFICATION_CLAIM_TIMEOUT_MS = 10 * 60 * 1000;
+
+async function sendSessionFollowUpEmail(session, therapist) {
+  const now = new Date();
+  const staleClaim = new Date(now.getTime() - NOTIFICATION_CLAIM_TIMEOUT_MS);
+
+  const claimed = await Session.findOneAndUpdate(
+    {
+      _id: session._id,
+      status: 'completed',
+      followUpSentAt: null,
+      followUpStatus: 'pending',
+      $or: [
+        { followUpClaimedAt: null },
+        { followUpClaimedAt: { $lt: staleClaim } }
+      ]
+    },
+    {
+      $set: {
+        followUpStatus: 'sending',
+        followUpClaimedAt: now
+      }
+    },
+    { new: true }
+  );
+
+  if (!claimed) return { sent: false, skipped: true };
+
+  try {
+    const client = claimed.client_id
+      ? await Client.findById(claimed.client_id).select('name email')
+      : null;
+
+    if (!client?.email) {
+      await Session.updateOne(
+        { _id: claimed._id, followUpStatus: 'sending' },
+        { $set: { followUpStatus: 'pending' }, $unset: { followUpClaimedAt: 1 } }
+      );
+      return { sent: false, reason: 'No client email' };
+    }
+
+    const formattedDate = new Intl.DateTimeFormat('en-IN', {
+      timeZone: claimed.timezone || 'Asia/Kolkata',
+      dateStyle: 'long'
+    }).format(claimed.startsAt);
+
+    const result = await notify('session-follow-up', {
+      email: client.email,
+      subject: 'Thank You for Your Session - Unfazed',
+      message: `Hello ${client.name || 'there'},
+
+Thank you for attending your therapy session.
+
+Session Details:
+Date: ${formattedDate}
+Duration: ${claimed.duration || 60} minutes
+Therapist: ${therapist.name || 'Your therapist'}
+
+We appreciate the time you took for your session. Please contact your therapist if you have any questions or need assistance with your next appointment.
+
+Take care,
+Team Unfazed`
+    });
+
+    if (result?.queued) {
+      await Session.updateOne(
+        { _id: claimed._id, followUpStatus: 'sending' },
+        {
+          $set: {
+            followUpStatus: 'sent',
+            followUpSentAt: new Date()
+          },
+          $unset: { followUpClaimedAt: 1 }
+        }
+      );
+      return { sent: true };
+    }
+
+    await Session.updateOne(
+      { _id: claimed._id, followUpStatus: 'sending' },
+      { $set: { followUpStatus: 'pending' }, $unset: { followUpClaimedAt: 1 } }
+    );
+    return { sent: false };
+  } catch (error) {
+    await Session.updateOne(
+      { _id: claimed._id, followUpStatus: 'sending' },
+      { $set: { followUpStatus: 'pending' }, $unset: { followUpClaimedAt: 1 } }
+    );
+    console.error('Session follow-up email failed:', error.message);
+    return { sent: false, error: error.message };
+  }
+}
+
+async function sendManualPaymentConfirmation(payment, therapist) {
+  const now = new Date();
+  const staleClaim = new Date(now.getTime() - NOTIFICATION_CLAIM_TIMEOUT_MS);
+
+  const claimed = await Payment.findOneAndUpdate(
+    {
+      _id: payment._id,
+      gateway: 'manual',
+      status: 'paid',
+      paymentConfirmationSentAt: null,
+      paymentConfirmationStatus: 'pending',
+      $or: [
+        { paymentConfirmationClaimedAt: null },
+        { paymentConfirmationClaimedAt: { $lt: staleClaim } }
+      ]
+    },
+    {
+      $set: {
+        paymentConfirmationStatus: 'sending',
+        paymentConfirmationClaimedAt: now
+      }
+    },
+    { new: true }
+  );
+
+  if (!claimed) return { sent: false, skipped: true };
+
+  try {
+    const client = claimed.client_id
+      ? await Client.findById(claimed.client_id).select('name email')
+      : null;
+
+    if (!client?.email) {
+      await Payment.updateOne(
+        { _id: claimed._id, paymentConfirmationStatus: 'sending' },
+        {
+          $set: { paymentConfirmationStatus: 'pending' },
+          $unset: { paymentConfirmationClaimedAt: 1 }
+        }
+      );
+      return { sent: false, reason: 'No client email' };
+    }
+
+    const currency = claimed.currency || 'INR';
+    const formattedAmount = new Intl.NumberFormat('en-IN', {
+      style: 'currency',
+      currency
+    }).format(claimed.amount);
+
+    const formattedPaidAt = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      dateStyle: 'long',
+      timeStyle: 'short'
+    }).format(claimed.paidAt || new Date());
+
+    const purposeLabel = claimed.purpose === 'session'
+      ? 'Therapy session'
+      : claimed.purpose === 'package'
+        ? 'Therapy package'
+        : 'Payment';
+
+    const result = await notify('payment-confirmed', {
+      email: client.email,
+      subject: 'Payment Received - Unfazed',
+      message: `Hello ${client.name || 'there'},
+
+Your payment has been successfully recorded.
+
+Payment Details:
+Amount: ${formattedAmount}
+Payment Date: ${formattedPaidAt}
+Purpose: ${purposeLabel}
+Therapist: ${therapist.name || 'Your therapist'}
+Payment Method: Offline / Manual
+
+Thank you,
+Team Unfazed`
+    });
+
+    if (result?.queued) {
+      await Payment.updateOne(
+        { _id: claimed._id, paymentConfirmationStatus: 'sending' },
+        {
+          $set: {
+            paymentConfirmationStatus: 'sent',
+            paymentConfirmationSentAt: new Date()
+          },
+          $unset: { paymentConfirmationClaimedAt: 1 }
+        }
+      );
+      return { sent: true };
+    }
+
+    await Payment.updateOne(
+      { _id: claimed._id, paymentConfirmationStatus: 'sending' },
+      {
+        $set: { paymentConfirmationStatus: 'pending' },
+        $unset: { paymentConfirmationClaimedAt: 1 }
+      }
+    );
+    return { sent: false };
+  } catch (error) {
+    await Payment.updateOne(
+      { _id: claimed._id, paymentConfirmationStatus: 'sending' },
+      {
+        $set: { paymentConfirmationStatus: 'pending' },
+        $unset: { paymentConfirmationClaimedAt: 1 }
+      }
+    );
+    console.error('Payment confirmation email failed:', error.message);
+    return { sent: false, error: error.message };
+  }
+}
+
+export const completeSession = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        message: 'Invalid session ID.'
+      });
+    }
+
+    const session = await Session.findOne({
+      _id: req.params.id,
+      therapist_id: req.therapist._id
+    });
+
+    if (!session) {
+      return res.status(404).json({
+        message: 'Session not found.'
+      });
+    }
+
+    if (session.status !== 'booked') {
+      return res.status(409).json({
+        message: 'Only booked sessions can be marked as completed.'
+      });
+    }
+
+    const now = new Date();
+    const sessionEnd = new Date(
+      new Date(session.startsAt).getTime() +
+      Number(session.duration || 60) * 60 * 1000
+    );
+
+    if (now < sessionEnd) {
+      return res.status(409).json({
+        message: 'This session cannot be completed before its scheduled end time.'
+      });
+    }
+
+    // Atomic status transition prevents duplicate completion notifications.
+    const completedSession = await Session.findOneAndUpdate(
+      {
+        _id: session._id,
+        therapist_id: req.therapist._id,
+        status: 'booked'
+      },
+      {
+        $set: {
+          status: 'completed',
+          completedAt: now,
+          followUpStatus: 'pending'
+        }
+      },
+      {
+        new: true,
+        runValidators: true
+      }
+    );
+
+    if (!completedSession) {
+      return res.status(409).json({
+        message: 'Session status changed. Please refresh and try again.'
+      });
+    }
+
+    const followUpResult = await sendSessionFollowUpEmail(
+      completedSession,
+      req.therapist
+    );
+    const followUpEmailSent = Boolean(followUpResult.sent);
+
+    return res.status(200).json({
+      message: followUpEmailSent
+        ? 'Session completed and follow-up email sent to the client.'
+        : 'Session completed. The follow-up email could not be sent.',
+      session: completedSession,
+      followUpEmailSent
+    });
+  } catch (error) {
+    console.error('Complete session error:', error);
+
+    return res.status(500).json({
+      message: 'Could not complete this session. Please try again.'
+    });
+  }
+};
+
 export const getAvailability = async (req, res) => {
   try {
     const availability = await Availability.findOne({
@@ -2654,7 +2948,8 @@ export const markPaymentPaid = async (req, res) => {
         $set: {
           status: 'paid',
           verificationSource: 'manual',
-          paidAt
+          paidAt,
+          paymentConfirmationStatus: 'pending'
         }
       },
       {
@@ -2676,6 +2971,21 @@ export const markPaymentPaid = async (req, res) => {
 
     await transaction.commitTransaction();
 
+    // Send confirmation only to the client after payment commit.
+    let paymentConfirmationSent = false;
+    try {
+      const emailResult = await sendManualPaymentConfirmation(
+        payment,
+        req.therapist
+      );
+      paymentConfirmationSent = Boolean(emailResult.sent);
+    } catch (notificationError) {
+      console.error(
+        'Payment confirmation email failed:',
+        notificationError.message
+      );
+    }
+
     return res.status(200).json({
       message: fulfilment.status === 'requires_recovery'
         ? 'Payment was recorded, but the related booking or package requires recovery.'
@@ -2684,7 +2994,8 @@ export const markPaymentPaid = async (req, res) => {
           : 'Offline payment marked as received.',
       payment,
       fulfilmentStatus: fulfilment.status,
-      recoveryReason: fulfilment.reason || null
+      recoveryReason: fulfilment.reason || null,
+      paymentConfirmationSent
     });
   } catch (error) {
     if (transaction.inTransaction()) {
@@ -2698,6 +3009,82 @@ export const markPaymentPaid = async (req, res) => {
     });
   } finally {
     await transaction.endSession();
+  }
+};
+
+export const retrySessionFollowUp = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid session ID.' });
+    }
+
+    const session = await Session.findOne({
+      _id: req.params.id,
+      therapist_id: req.therapist._id,
+      status: 'completed',
+      followUpStatus: 'pending',
+      followUpSentAt: null
+    });
+
+    if (!session) {
+      return res.status(409).json({
+        message: 'No pending follow-up email is available for this session.'
+      });
+    }
+
+    const result = await sendSessionFollowUpEmail(session, req.therapist);
+
+    return res.status(result.sent ? 200 : 409).json({
+      message: result.sent
+        ? 'Follow-up email sent to the client.'
+        : 'Follow-up email could not be sent. Please try again.',
+      followUpEmailSent: Boolean(result.sent)
+    });
+  } catch (error) {
+    console.error('Retry session follow-up error:', error);
+    return res.status(500).json({
+      message: 'Could not retry the follow-up email.'
+    });
+  }
+};
+
+export const retryPaymentConfirmation = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid payment ID.' });
+    }
+
+    const payment = await Payment.findOne({
+      _id: req.params.id,
+      therapist_id: req.therapist._id,
+      gateway: 'manual',
+      status: 'paid',
+      paymentConfirmationStatus: 'pending',
+      paymentConfirmationSentAt: null
+    });
+
+    if (!payment) {
+      return res.status(409).json({
+        message: 'No pending payment confirmation is available.'
+      });
+    }
+
+    const result = await sendManualPaymentConfirmation(
+      payment,
+      req.therapist
+    );
+
+    return res.status(result.sent ? 200 : 409).json({
+      message: result.sent
+        ? 'Payment confirmation email sent to the client.'
+        : 'Payment confirmation email could not be sent. Please try again.',
+      paymentConfirmationSent: Boolean(result.sent)
+    });
+  } catch (error) {
+    console.error('Retry payment confirmation error:', error);
+    return res.status(500).json({
+      message: 'Could not retry the payment confirmation email.'
+    });
   }
 };
 

@@ -361,3 +361,20 @@
     padding: 10px 16px 15px;
   }
 }
+
+.public-chat-read-receipt {
+  display: block;
+  margin-top: 4px;
+  color: #71876c;
+  font-size: 10px;
+  text-align: right;
+}
+
+.public-chat-typing-indicator {
+  margin: 0;
+  padding: 8px 28px;
+  color: #84927f;
+  background: #fff;
+  font-size: 11px;
+  font-style: italic;
+}

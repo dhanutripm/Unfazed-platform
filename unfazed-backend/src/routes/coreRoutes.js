@@ -51,6 +51,8 @@ r.get('/sessions', protect, c.getSessions);
 r.get('/client-packages', protect, c.listClientPackages);
 r.post('/sessions', protect, c.bookSession);
 r.patch('/sessions/:id/cancel', protect, c.cancelSession);
+r.patch('/sessions/:id/complete', protect, c.completeSession);
+r.patch('/sessions/:id/retry-follow-up', protect, c.retrySessionFollowUp);
 
 // ==========================================
 // AVAILABILITY
@@ -80,6 +82,7 @@ r.post('/payments/razorpay/verify', protect, c.verifyRazorpayPayment);
 
 // Mark a pending payment as paid
 r.patch('/payments/:id/mark-paid', protect, c.markPaymentPaid);
+r.patch('/payments/:id/retry-confirmation', protect, c.retryPaymentConfirmation);
 
 r.get('/payments/:id/invoice', protect, c.invoice);
 

@@ -245,6 +245,7 @@ export function registerChatSocket(io) {
           senderRole: message.senderRole,
           sender_id: message.sender_id,
           text: message.text,
+          readAt: message.readAt,
           createdAt: message.createdAt
         };
 
@@ -263,6 +264,84 @@ export function registerChatSocket(io) {
         acknowledge?.({
           success: false,
           message: 'Could not send your message.'
+        });
+      }
+    });
+
+    socket.on('mark-read', async (data, acknowledge) => {
+      try {
+        const conversationId = data?.conversationId;
+
+        if (!conversationId) {
+          return acknowledge?.({
+            success: false,
+            message: 'Conversation ID is required.'
+          });
+        }
+
+        const room = `conversation:${conversationId}`;
+
+        if (!socket.rooms.has(room)) {
+          return acknowledge?.({
+            success: false,
+            message: 'Join the conversation before marking messages as read.'
+          });
+        }
+
+        const conversation = await getAuthorizedConversation(
+          socket,
+          conversationId
+        );
+
+        if (!conversation) {
+          return acknowledge?.({
+            success: false,
+            message: 'You are not authorized to access this conversation.'
+          });
+        }
+
+        const unreadMessages = await Message.find({
+          conversation_id: conversation._id,
+          senderRole: { $ne: auth.role },
+          readAt: null
+        }).select('_id');
+
+        if (unreadMessages.length === 0) {
+          return acknowledge?.({
+            success: true,
+            messageIds: []
+          });
+        }
+
+        const readAt = new Date();
+        const ids = unreadMessages.map(message => message._id);
+
+        await Message.updateMany(
+          {
+            _id: { $in: ids },
+            conversation_id: conversation._id,
+            senderRole: { $ne: auth.role },
+            readAt: null
+          },
+          { $set: { readAt } }
+        );
+
+        const messageIds = ids.map(id => id.toString());
+
+        io.to(room).emit('messages-read', {
+          conversationId: conversation._id.toString(),
+          messageIds,
+          readAt,
+          readerRole: auth.role
+        });
+
+        acknowledge?.({ success: true, messageIds });
+      } catch (error) {
+        console.error('Mark chat messages as read error:', error);
+
+        acknowledge?.({
+          success: false,
+          message: 'Could not update message read receipts.'
         });
       }
     });

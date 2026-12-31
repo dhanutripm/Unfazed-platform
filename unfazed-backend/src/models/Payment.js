@@ -112,6 +112,22 @@ const schema = new mongoose.Schema(
       default: null
     },
 
+    paymentConfirmationStatus: {
+      type: String,
+      enum: ['pending', 'sending', 'sent', null],
+      default: null
+    },
+
+    paymentConfirmationSentAt: {
+      type: Date,
+      default: null
+    },
+
+    paymentConfirmationClaimedAt: {
+      type: Date,
+      default: null
+    },
+
     metadata: {
       type: mongoose.Schema.Types.Mixed,
       default: {}

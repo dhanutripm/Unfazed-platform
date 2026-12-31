@@ -112,6 +112,7 @@ export default function Schedule() {
   const [clientPackages, setClientPackages] = useState([]);
   const [packagesLoading, setPackagesLoading] = useState(false);
   const [cancellingSessionId, setCancellingSessionId] = useState('');
+  const [completingSessionId, setCompletingSessionId] = useState('');
   const [override, setOverride] = useState(EMPTY_OVERRIDE);
   const [blockedSlot, setBlockedSlot] = useState(EMPTY_BLOCKED_SLOT);
 
@@ -677,6 +678,67 @@ export default function Schedule() {
       );
     } finally {
       setCancellingSessionId('');
+    }
+  };
+
+
+  // MARK A PAST APPOINTMENT AS COMPLETED
+
+  const completeAppointment = async session => {
+    const confirmed = window.confirm(
+      'Mark this appointment as completed? The client will receive a follow-up email.'
+    );
+
+    if (!confirmed) return;
+
+    setCompletingSessionId(session._id);
+    setMessage('');
+    setError('');
+
+    try {
+      const response = await api.patch(
+        `/sessions/${session._id}/complete`
+      );
+
+      const data = getResponseData(response);
+
+      setMessage(
+        data.followUpEmailSent
+          ? 'Appointment completed. Follow-up email sent to the client.'
+          : 'Appointment completed, but the follow-up email could not be sent.'
+      );
+
+      await loadData();
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+        'Could not complete this appointment. Please try again.'
+      );
+    } finally {
+      setCompletingSessionId('');
+    }
+  };
+
+  const retryFollowUpEmail = async session => {
+    try {
+      setCompletingSessionId(session._id);
+      setError('');
+      setMessage('');
+
+      const response = await api.patch(
+        `/sessions/${session._id}/retry-follow-up`
+      );
+      const data = getResponseData(response);
+
+      setMessage(data.message || 'Follow-up email sent.');
+      await loadData();
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+        'Could not retry the follow-up email.'
+      );
+    } finally {
+      setCompletingSessionId('');
     }
   };
 
@@ -1350,6 +1412,41 @@ export default function Schedule() {
                       <div className="session-details">
                         <span>{formatDate(session.startsAt)}</span>
                         <span>{session.duration || 60} minutes</span>
+
+                        {String(session.status || '').toLowerCase() === 'completed' && (
+                          <span className="session-completed-label">
+                            Completed
+                          </span>
+                        )}
+
+                        {String(session.status || '').toLowerCase() === 'completed' &&
+                          session.followUpStatus === 'pending' && (
+                          <button
+                            type="button"
+                            className="session-complete-button"
+                            disabled={completingSessionId === session._id}
+                            onClick={() => retryFollowUpEmail(session)}
+                          >
+                            {completingSessionId === session._id
+                              ? 'Sending...'
+                              : 'Retry Follow-up Email'}
+                          </button>
+                        )}
+
+                        {String(session.status || '').toLowerCase() === 'booked' &&
+                          new Date(session.startsAt).getTime() +
+                            Number(session.duration || 60) * 60 * 1000 <= Date.now() && (
+                          <button
+                            type="button"
+                            className="session-complete-button"
+                            disabled={completingSessionId === session._id}
+                            onClick={() => completeAppointment(session)}
+                          >
+                            {completingSessionId === session._id
+                              ? 'Completing...'
+                              : 'Mark as Completed'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

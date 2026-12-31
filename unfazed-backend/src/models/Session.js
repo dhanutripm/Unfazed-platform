@@ -73,6 +73,27 @@ const schema = new mongoose.Schema(
       default: null
     },
 
+    completedAt: {
+      type: Date,
+      default: null
+    },
+
+    followUpSentAt: {
+      type: Date,
+      default: null
+    },
+
+    followUpStatus: {
+      type: String,
+      enum: ['pending', 'sending', 'sent', null],
+      default: null
+    },
+
+    followUpClaimedAt: {
+      type: Date,
+      default: null
+    },
+
     reminderSent: {
       type: Boolean,
       default: false
